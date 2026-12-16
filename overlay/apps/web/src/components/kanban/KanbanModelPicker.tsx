@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- community Chinese kanban frontend */
+/* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_SERVER_SETTINGS,

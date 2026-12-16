@@ -1,3 +1,72 @@
+diff --git a/apps/web/src/components/ThreadNotificationCoordinator.tsx b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+index 4b208fd9..755c8a3a 100644
+--- a/apps/web/src/components/ThreadNotificationCoordinator.tsx
++++ b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+@@ -8,6 +8,7 @@ import {
+ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+ import type { AnyRouter } from "@tanstack/react-router";
+ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
++import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+ import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+ import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+ import type { ClientSettings } from "@t3tools/contracts/settings";
+@@ -34,6 +35,7 @@ import {
+   unlockNotificationAudio,
+ } from "../threadNotifications";
+ import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
++import { requestKanbanPreview } from "./kanban/kanbanStorage";
+ import {
+   resolveThreadListStatus,
+   type ThreadListStatus,
+@@ -209,6 +211,11 @@ export function startThreadNotifications(
+       );
+     }
+     const threadRef = { environmentId, threadId: thread.id };
++    const openInKanbanModal = () => {
++      if (revealThreadPopout(threadRef)) return;
++      requestKanbanPreview(scopedThreadKey(scopeThreadRef(environmentId, thread.id)));
++      void router.navigate({ to: "/kanban" });
++    };
+     // A thread watched in its own focused window needs no toast or OS notification.
+     if (isThreadPopoutFocused(threadRef)) return;
+     if (
+@@ -228,6 +235,10 @@ export function startThreadNotifications(
+         description: thread.title,
+         data: {
+           hideCopyButton: true,
++          onCardClick: () => {
++            toastManager.close(toastId);
++            openInKanbanModal();
++          },
+           leadingIcon:
+             kind === "completion" ? (
+               <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
+@@ -245,11 +256,7 @@ export function startThreadNotifications(
+           children: m(msg("Open thread")),
+           onClick: () => {
+             toastManager.close(toastId);
+-            if (revealThreadPopout(threadRef)) return;
+-            void router.navigate({
+-              to: "/$environmentId/$threadId",
+-              params: { environmentId, threadId: thread.id },
+-            });
++            openInKanbanModal();
+           },
+         },
+       });
+@@ -281,10 +288,8 @@ export function startThreadNotifications(
+         if (revealThreadPopout(threadRef)) return;
+         window.focus();
+         void window.desktopBridge?.revealWindow().catch(() => undefined);
+-        void router.navigate({
+-          to: "/$environmentId/$threadId",
+-          params: { environmentId, threadId: thread.id },
+-        });
++        requestKanbanPreview(scopedThreadKey(scopeThreadRef(environmentId, thread.id)));
++        void router.navigate({ to: "/kanban" });
+       });
+     } catch {
+       // Some browsers expose Notification but reject desktop presentation.
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
 index 41d7914b..37ddf045 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
@@ -255,6 +324,38 @@ index f5309e68..700be6b1 100644
    );
  }
  
+diff --git a/apps/web/src/components/ui/toast.tsx b/apps/web/src/components/ui/toast.tsx
+index 515a3f97..c31d20cb 100644
+--- a/apps/web/src/components/ui/toast.tsx
++++ b/apps/web/src/components/ui/toast.tsx
+@@ -43,6 +43,7 @@ export type ThreadToastData = {
+   threadId?: ThreadId | null;
+   leadingIcon?: ReactNode;
+   tooltipStyle?: boolean;
++  onCardClick?: (() => void) | undefined;
+   onClose?: (() => void) | undefined;
+   dismissAfterVisibleMs?: number;
+   hideCopyButton?: boolean;
+@@ -731,10 +732,19 @@ function Toasts({ position }: { position: ToastPosition }) {
+                 </button>
+               </div>
+               <Toast.Content
++                onClick={
++                  toast.data?.onCardClick
++                    ? (event) => {
++                        if ((event.target as HTMLElement).closest("button, a")) return;
++                        toast.data?.onCardClick?.();
++                      }
++                    : undefined
++                }
+                 className={cn(
+                   // overflow-x:clip preserves visible vertical overflow; hidden would force overflow-y:auto
+                   // and clip detail panels.
+                   "pointer-events-auto min-h-0 overflow-y-visible pl-3.5 text-sm transition-opacity duration-250 [overflow-x:clip] data-expanded:opacity-100",
++                  toast.data?.onCardClick && "cursor-pointer",
+                   stackedActionLayout
+                     ? "flex flex-col gap-2 py-2.5 pr-3.5"
+                     : cn("py-3", "flex items-center justify-between gap-1.5", inlineContentEndPad),
 diff --git a/apps/web/src/routeTree.gen.ts b/apps/web/src/routeTree.gen.ts
 index adae0ab0..2d603e2c 100644
 --- a/apps/web/src/routeTree.gen.ts

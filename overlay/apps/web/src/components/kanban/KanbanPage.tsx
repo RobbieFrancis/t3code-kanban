@@ -1,6 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy, shadcn/no-arbitrary-values -- community Chinese kanban frontend */
 import {
-  scopeProjectRef,
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
@@ -21,33 +20,20 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
 import {
-  ArrowUpRightIcon,
-  BellIcon,
-  BellOffIcon,
   CheckIcon,
   CircleCheckIcon,
-  FolderKanbanIcon,
-  GitBranchIcon,
-  KanbanSquareIcon,
-  ListIcon,
   PanelLeftCloseIcon,
-  PanelLeftOpenIcon,
-  PencilIcon,
-  PinIcon,
   PlayIcon,
   PlusIcon,
-  RotateCcwIcon,
-  SearchIcon,
-  TagIcon,
   Trash2Icon,
-  XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 
-import { isElectron } from "~/env";
+import { isEditableFocused } from "~/lib/editableFocus";
 import { cn, newMessageId, newThreadId } from "~/lib/utils";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { getClientSettings } from "../../hooks/useSettings";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import {
   deriveProviderInstanceEntries,
@@ -64,11 +50,9 @@ import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../../types";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { KanbanListView, KanbanProjectsView } from "./KanbanAltViews";
 import {
   type KanbanStagedAttachment,
   deleteQueuedTodoAttachments,
@@ -78,11 +62,14 @@ import {
   takeQueuedTodoAttachments,
   uploadKanbanAttachmentsForTurn,
 } from "./kanbanAttachments";
+import { KanbanHeaderBar } from "./KanbanHeaderBar";
 import { loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
+import { KanbanThreadCard } from "./KanbanThreadCard";
 import {
   COLLECTION_COLORS,
+  consumePendingKanbanPreview,
   createKanbanId,
   loadKanbanCollections,
   loadKanbanPrefs,
@@ -92,99 +79,24 @@ import {
   saveKanbanCollections,
   saveKanbanPrefs,
   saveKanbanTodos,
+  subscribeKanbanPreviewRequest,
   type CollectionStatus,
   type KanbanCollection,
   type KanbanPrefs,
-  type KanbanScopeFilter,
   type KanbanTodoItem,
-  type KanbanViewMode,
   type TodoColumnFilter,
 } from "./kanbanStorage";
-
-const SEVEN_DAYS_MS = 7 * 24 * 3_600_000;
-const PROJECT_DOT_COLORS = [
-  "#3b82f6",
-  "#10b981",
-  "#f59e0b",
-  "#8b5cf6",
-  "#ec4899",
-  "#06b6d4",
-  "#84cc16",
-  "#f97316",
-] as const;
-
-type BoardColumnId = "todo" | "running" | "confirm" | "viewed";
-
-interface EnrichedThread {
-  readonly key: string;
-  readonly thread: EnvironmentThreadShell;
-  readonly projectTitle: string;
-  readonly projectColor: string;
-  readonly workspaceRoot: string | null;
-  readonly hostLabel: string;
-  readonly shortHost: string;
-  readonly isWorking: boolean;
-  readonly isSettled: boolean;
-  readonly isSnoozed: boolean;
-  readonly isAuto: boolean;
-  readonly isUnseenDone: boolean;
-  readonly isNeverVisitedDone: boolean;
-  readonly needsInput: boolean;
-  readonly isError: boolean;
-  readonly openPrCount: number;
-  readonly updatedMs: number;
-  readonly ageHours: number;
-  readonly column: "running" | "confirm" | "viewed" | "archived";
-}
-
-function hashColor(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return PROJECT_DOT_COLORS[hash % PROJECT_DOT_COLORS.length]!;
-}
-
-function shortenHost(label: string): string {
-  const trimmed = label.trim();
-  if (!trimmed || /primary|this machine|local|本机/i.test(trimmed)) return "本机";
-  return trimmed.length > 10 ? `${trimmed.slice(0, 10)}…` : trimmed;
-}
-
-function formatAge(hours: number): string {
-  if (!Number.isFinite(hours) || hours < 0.15) return "刚刚";
-  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m前`;
-  if (hours < 24) return `${Math.round(hours)}h前`;
-  return `${Math.round(hours / 24)}天前`;
-}
-
-function isAutomatedThread(thread: EnvironmentThreadShell): boolean {
-  const id = String(thread.id);
-  if (id.startsWith("thread:project:") || id.startsWith("thread:subagent:")) return true;
-  if (thread.workflowRun !== null) return true;
-  if (thread.source?.createdBy === "agent") return true;
-  return false;
-}
-
-function isCompletedRunStatus(thread: EnvironmentThreadShell): boolean {
-  const completedAt = thread.latestRun?.completedAt;
-  if (!completedAt) return false;
-  const runStatus = thread.latestRun?.status;
-  return runStatus !== "interrupted" && runStatus !== "cancelled" && runStatus !== "failed";
-}
-
-function collectionStatusLabel(status: CollectionStatus): string {
-  switch (status) {
-    case "planned":
-      return "待开始";
-    case "in_progress":
-      return "推进中";
-    case "review":
-      return "待验收";
-    case "done":
-      return "已验收";
-  }
-}
+import {
+  type BoardColumnId,
+  type EnrichedThread,
+  type ProjectSummaryEntry,
+  SEVEN_DAYS_MS,
+  formatAge,
+  hashColor,
+  isAutomatedThread,
+  isCompletedRunStatus,
+  shortenHost,
+} from "./kanbanTypes";
 
 export function KanbanPage() {
   const navigate = useNavigate();
@@ -216,8 +128,46 @@ export function KanbanPage() {
   const [tagMenuThreadKey, setTagMenuThreadKey] = useState<string | null>(null);
   const [editingThreadKey, setEditingThreadKey] = useState<string | null>(null);
   const cardRenameHandledRef = useRef(false);
-  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [previewKey, setPreviewKey] = useState<string | null>(() => consumePendingKanbanPreview());
   const prevRunningRef = useRef<ReadonlySet<string> | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to imperative notification clicks that request opening a thread in the kanban modal
+  useEffect(() => {
+    return subscribeKanbanPreviewRequest((threadKey) => {
+      setAddingTodo(false);
+      setPreviewKey(threadKey);
+    });
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers board-level N (new task) and / (focus search) keyboard shortcuts while no modal is open
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        addingTodo ||
+        previewKey !== null ||
+        editingThreadKey !== null ||
+        addingCollection
+      ) {
+        return;
+      }
+      if (isEditableFocused()) return;
+      if (event.key === "n" || event.key === "N") {
+        event.preventDefault();
+        setAddingTodo(true);
+      } else if (event.key === "/") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [addingTodo, previewKey, editingThreadKey, addingCollection]);
 
   const updatePrefs = (patch: Partial<KanbanPrefs>) => {
     setPrefs((prev) => {
@@ -269,7 +219,23 @@ export function KanbanPage() {
     const isWorking = isThreadWorking(thread);
     const isSettled = thread.settledOverride === "settled";
     const isSnoozed = effectiveSnoozed(thread, { now: nowIso });
-    const updatedMs = Date.parse(thread.updatedAt || thread.createdAt) || nowMs;
+    const activityCandidates = [
+      thread.latestRun?.completedAt,
+      thread.latestRun?.startedAt,
+      thread.latestRun?.requestedAt,
+      thread.latestUserMessageAt,
+      thread.updatedAt,
+      thread.createdAt,
+    ];
+    let updatedMs = 0;
+    for (const candidate of activityCandidates) {
+      if (!candidate) continue;
+      const parsed = Date.parse(candidate);
+      if (Number.isFinite(parsed) && parsed > updatedMs) {
+        updatedMs = parsed;
+      }
+    }
+    if (updatedMs === 0) updatedMs = nowMs;
     const ageHours = Math.max(0, (nowMs - updatedMs) / 3_600_000);
 
     if ((isSettled || isSnoozed) && nowMs - updatedMs > SEVEN_DAYS_MS) {
@@ -332,33 +298,46 @@ export function KanbanPage() {
     return b.updatedMs - a.updatedMs;
   };
 
-  const rank = (item: EnrichedThread) => {
-    if (item.isWorking) return 0;
-    if (item.needsInput) return 1;
-    if (item.isError) return 2;
-    if (item.isUnseenDone) return 3;
-    if (item.isNeverVisitedDone) return 4;
-    if (item.thread.pinnedAt !== null) return 5;
-    return 6;
-  };
-  enrichedThreads.sort((a, b) => rank(a) - rank(b) || b.updatedMs - a.updatedMs);
+  enrichedThreads.sort(comparePinnedThenRecent);
 
   const runningSignature = enrichedThreads
     .filter((t) => t.column === "running")
     .map((t) => t.key)
     .join("|");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fires imperative toastManager notification and Web Audio chime when an external run finishes into Review
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fires fallback toastManager notification only when native T3 in-app notifications are off so completions never double-toast
   useEffect(() => {
     const currentRunning = new Set(runningSignature ? runningSignature.split("|") : []);
-    if (prevRunningRef.current !== null && prefs.notifyOnReview) {
+    const nativeInAppHandlesIt =
+      getClientSettings().inAppNotificationsEnabled &&
+      document.visibilityState === "visible" &&
+      document.hasFocus();
+    if (prevRunningRef.current !== null && prefs.notifyOnReview && !nativeInAppHandlesIt) {
       for (const prevKey of prevRunningRef.current) {
         if (!currentRunning.has(prevKey)) {
           const item = enrichedThreads.find((t) => t.key === prevKey);
           if (item && item.column === "confirm") {
-            toastManager.add({
+            const openCompletedModal = () => {
+              setAddingTodo(false);
+              setPreviewKey(item.key);
+            };
+            const toastId = toastManager.add({
               type: item.isError ? "error" : "info",
               title: item.isError ? "线程异常中断" : "已完成，待你确认",
               description: `${item.projectTitle} · ${item.thread.title}`,
+              data: {
+                hideCopyButton: true,
+                onCardClick: () => {
+                  toastManager.close(toastId);
+                  openCompletedModal();
+                },
+              },
+              actionProps: {
+                children: "查看",
+                onClick: () => {
+                  toastManager.close(toastId);
+                  openCompletedModal();
+                },
+              },
             });
             playSoftNotificationTone();
           }
@@ -409,7 +388,9 @@ export function KanbanPage() {
   const runningItems = filteredThreads
     .filter((t) => t.column === "running")
     .sort(comparePinnedThenRecent);
-  const confirmItems = filteredThreads.filter((t) => t.column === "confirm");
+  const confirmItems = filteredThreads
+    .filter((t) => t.column === "confirm")
+    .sort(comparePinnedThenRecent);
   const viewedItems = filteredThreads
     .filter(
       (t) =>
@@ -907,19 +888,7 @@ export function KanbanPage() {
     envCounts.set(item.thread.environmentId, (envCounts.get(item.thread.environmentId) ?? 0) + 1);
   }
 
-  const projectSummariesMap = new Map<
-    string,
-    {
-      key: string;
-      title: string;
-      hostLabel: string;
-      shortHost: string;
-      color: string;
-      environmentId: EnvironmentId;
-      projectId: ProjectId;
-      items: EnrichedThread[];
-    }
-  >();
+  const projectSummariesMap = new Map<string, ProjectSummaryEntry>();
   for (const item of filteredThreads) {
     if (item.column === "archived") continue;
     const key = `${item.thread.environmentId}:${item.thread.projectId}`;
@@ -928,7 +897,6 @@ export function KanbanPage() {
       entry = {
         key,
         title: item.projectTitle,
-        hostLabel: item.hostLabel,
         shortHost: item.shortHost,
         color: item.projectColor,
         environmentId: item.thread.environmentId,
@@ -939,9 +907,11 @@ export function KanbanPage() {
     }
     entry.items.push(item);
   }
-  const projectSummaries = [...projectSummariesMap.values()].sort(
-    (a, b) => (a.items[0]?.ageHours ?? 9999) - (b.items[0]?.ageHours ?? 9999),
-  );
+  const projectSummaries = [...projectSummariesMap.values()].sort((a, b) => {
+    const latestA = a.items.reduce((max, item) => Math.max(max, item.updatedMs), 0);
+    const latestB = b.items.reduce((max, item) => Math.max(max, item.updatedMs), 0);
+    return latestB - latestA;
+  });
 
   const todoCounts = {
     all: filteredTodos.length,
@@ -976,526 +946,57 @@ export function KanbanPage() {
     setPreviewKey(key);
   };
 
-  const renderThreadCard = (item: EnrichedThread) => {
-    const linkedCols = collections.filter((c) => c.threadKeys.includes(item.key));
-    const modelName = item.thread.modelSelection?.model ?? "";
-    const isSelected = previewKey === item.key;
-    const isEditing = editingThreadKey === item.key;
-
-    const hasGreenDoneCheck =
-      item.column === "confirm" &&
-      !item.isWorking &&
-      !item.isError &&
-      !item.needsInput &&
-      (item.isUnseenDone || item.isNeverVisitedDone);
-
-    return (
-      <div
-        key={item.key}
-        draggable={!isEditing}
-        onDragStart={(e) => {
-          if (isEditing) {
-            e.preventDefault();
-            return;
-          }
-          onDragStartThread(e, item);
-        }}
-        onClick={() => {
-          if (!isEditing) selectThreadPreview(item.key);
-        }}
-        onDoubleClick={() => {
-          if (!isEditing) openThread(item.thread);
-        }}
-        className={cn(
-          "group relative cursor-pointer rounded-xl border bg-card px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-border/90 hover:shadow-sm",
-          isSelected
-            ? "border-primary bg-primary/5 ring-1 ring-primary"
-            : item.isError
-              ? "border-border/55 border-l-2 border-l-destructive"
-              : item.needsInput
-                ? "border-border/55 border-l-2 border-l-warning"
-                : item.isWorking
-                  ? "border-border/55 border-l-2 border-l-info"
-                  : hasGreenDoneCheck
-                    ? "border-border/55 border-l-2 border-l-success"
-                    : "border-border/55",
-        )}
-      >
-        <div
-          className="absolute top-2 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 p-0.5 shadow-md ring-1 ring-border/30 backdrop-blur-xs group-hover:flex"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            aria-label="进入完整对话"
-            onClick={() => openThread(item.thread)}
-            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
-          >
-            <ArrowUpRightIcon className="size-3" />
-            {"进入"}
-          </button>
-          {item.column !== "archived" ? (
-            <button
-              type="button"
-              aria-label="验收归档"
-              onClick={() => handleSettle(item)}
-              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-success hover:bg-muted"
-            >
-              <CheckIcon className="size-3" />
-              {"归档"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              aria-label="恢复到待验收"
-              onClick={() => handleUnsettle(item)}
-              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-foreground hover:bg-muted"
-            >
-              <RotateCcwIcon className="size-3" />
-              {"恢复"}
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label="重命名对话"
-            onClick={() => startCardRename(item.key)}
-            className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <PencilIcon className="size-3" />
-          </button>
-          <button
-            type="button"
-            aria-label={item.thread.pinnedAt ? "取消置顶" : "置顶"}
-            onClick={() => handleTogglePin(item)}
-            className={cn(
-              "rounded-md p-1 hover:bg-muted",
-              item.thread.pinnedAt ? "text-primary" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <PinIcon className="size-3" />
-          </button>
-          {collections.length > 0 ? (
-            <button
-              type="button"
-              aria-label="加入专题合集"
-              onClick={() => setTagMenuThreadKey((cur) => (cur === item.key ? null : item.key))}
-              className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <TagIcon className="size-3" />
-            </button>
-          ) : null}
-        </div>
-
-        {tagMenuThreadKey === item.key ? (
-          <div
-            className="mb-2 flex flex-wrap gap-1 rounded-lg border border-border/70 bg-muted/50 p-1.5"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {collections.map((c) => {
-              const linked = c.threadKeys.includes(item.key);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => handleToggleThreadInCollection(c.id, item.key)}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
-                    linked
-                      ? "bg-primary/15 font-medium text-foreground"
-                      : "bg-card text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <span className="size-1.5 rounded-full" style={{ backgroundColor: c.color }} />
-                  {c.name}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              aria-label="关闭专题选择"
-              onClick={() => setTagMenuThreadKey(null)}
-              className="ml-auto text-2xs text-muted-foreground hover:text-foreground"
-            >
-              <XIcon className="size-3" />
-            </button>
-          </div>
-        ) : null}
-
-        {isEditing ? (
-          <input
-            autoFocus
-            dir="auto"
-            aria-label="编辑对话名称"
-            defaultValue={item.thread.title}
-            onClick={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            onMouseDown={(e) => e.stopPropagation()}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={(e) => commitCardRename(item, e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                commitCardRename(item, e.currentTarget.value);
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                cancelCardRename();
-              }
-            }}
-            className="w-full rounded-md border border-primary/60 bg-background px-2 py-1 text-[13px] leading-snug font-medium text-foreground outline-none ring-1 ring-inset ring-primary/30"
-          />
-        ) : (
-          <div className="line-clamp-2 text-[13px] leading-snug font-medium text-card-foreground">
-            {item.isWorking ? (
-              <span className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-info align-middle" />
-            ) : hasGreenDoneCheck ? (
-              <CircleCheckIcon className="mr-1.5 inline-block size-3.5 align-[-2px] text-success" />
-            ) : null}
-            {item.thread.title || "(无标题)"}
-          </div>
-        )}
-
-        {item.thread.goal?.objective ||
-        (item.thread.branch && item.thread.branch !== "main" && item.thread.branch !== "master") ? (
-          <div className="mt-1 flex items-center gap-2 truncate text-2xs text-muted-foreground/85">
-            {item.thread.goal?.objective ? (
-              <span className="truncate">{item.thread.goal.objective}</span>
-            ) : null}
-            {item.thread.branch &&
-            item.thread.branch !== "main" &&
-            item.thread.branch !== "master" ? (
-              <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs opacity-80">
-                <GitBranchIcon className="size-2.5" />
-                {item.thread.branch}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-
-        {linkedCols.length > 0 ? (
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {linkedCols.map((c) => (
-              <span
-                key={c.id}
-                className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-2xs text-muted-foreground"
-              >
-                <span className="size-1.5 rounded-full" style={{ backgroundColor: c.color }} />
-                {c.name}
-              </span>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="mt-2 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-          <span className="flex min-w-0 items-center gap-1.5 truncate">
-            <span
-              className="size-1.5 shrink-0 rounded-full"
-              style={{ backgroundColor: item.projectColor }}
-            />
-            <span className="truncate">{item.projectTitle}</span>
-            <span className="shrink-0 opacity-60">· {item.shortHost}</span>
-            <span className="shrink-0 opacity-60">· {formatAge(item.ageHours)}</span>
-          </span>
-          <span className="flex shrink-0 items-center gap-1">
-            {item.needsInput ? (
-              <span className="rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
-                {"待确认"}
-              </span>
-            ) : null}
-            {item.isError ? (
-              <span className="rounded-md bg-destructive/12 px-1.5 py-0.5 font-medium text-destructive">
-                {"中断"}
-              </span>
-            ) : null}
-            {item.openPrCount > 0 ? (
-              <span className="inline-flex items-center gap-0.5 rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
-                <PullRequestGlyph.pullRequest className="size-2.5" />
-                {item.openPrCount}
-              </span>
-            ) : null}
-            {hasGreenDoneCheck ? (
-              <span className="inline-flex items-center gap-0.5 rounded-md bg-success/12 px-1.5 py-0.5 font-medium text-success">
-                <CircleCheckIcon className="size-2.5" />
-                {item.isUnseenDone ? "新完成" : "未查看"}
-              </span>
-            ) : null}
-            {item.thread.pinnedAt !== null ? (
-              <PinIcon className="size-2.5 text-muted-foreground/80" />
-            ) : null}
-            {item.isSnoozed ? (
-              <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs">{"暂缓"}</span>
-            ) : null}
-            {modelName ? (
-              <span className="hidden rounded bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground xl:inline">
-                {modelName.replace("gemini-4-", "g4-").replace("gpt-6.2-", "6.2-")}
-              </span>
-            ) : null}
-          </span>
-        </div>
-      </div>
-    );
+  const handleSettleAndNext = (item: EnrichedThread) => {
+    const remainingConfirm = confirmItems.filter((t) => t.key !== item.key);
+    handleSettle(item);
+    setPreviewKey(remainingConfirm[0]?.key ?? null);
   };
+
+  const renderThreadCard = (item: EnrichedThread) => (
+    <KanbanThreadCard
+      key={item.key}
+      item={item}
+      isSelected={previewKey === item.key}
+      isEditing={editingThreadKey === item.key}
+      collections={collections}
+      tagMenuOpen={tagMenuThreadKey === item.key}
+      onDragStart={onDragStartThread}
+      onSelectPreview={selectThreadPreview}
+      onOpenFull={(target) => openThread(target.thread)}
+      onSettle={handleSettle}
+      onUnsettle={handleUnsettle}
+      onStartRename={startCardRename}
+      onCommitRename={commitCardRename}
+      onCancelRename={cancelCardRename}
+      onTogglePin={handleTogglePin}
+      onToggleTagMenu={(key) => setTagMenuThreadKey((cur) => (cur === key ? null : key))}
+      onCloseTagMenu={() => setTagMenuThreadKey(null)}
+      onToggleCollection={handleToggleThreadInCollection}
+    />
+  );
 
   return (
     <SidebarInset className="flex h-dvh min-w-0 flex-col overflow-hidden">
-      <WorkspacePageHeader
-        electron={isElectron}
-        className="justify-between border-b border-border/70 bg-background/95"
-      >
-        <div className="flex min-w-0 items-center gap-3 [-webkit-app-region:no-drag]">
-          <div className="flex min-w-0 items-center gap-2">
-            <KanbanSquareIcon className="size-4 shrink-0 text-primary" />
-            <span className="truncate text-sm font-semibold tracking-tight text-foreground">
-              {"活动项目看板"}
-            </span>
-          </div>
-          <div className="inline-flex items-center rounded-lg bg-muted/60 p-0.5">
-            {(
-              [
-                ["board", "看板", KanbanSquareIcon],
-                ["projects", "项目", FolderKanbanIcon],
-                ["list", "列表", ListIcon],
-              ] as const
-            ).map(([mode, label, Icon]) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => updatePrefs({ view: mode as KanbanViewMode })}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-all",
-                  prefs.view === mode
-                    ? "bg-card text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Icon className="size-3" />
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
-          <div className="relative flex items-center">
-            <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.currentTarget.value)}
-              placeholder="搜索线程、项目或待办…"
-              className="h-7.5 w-40 rounded-lg border border-transparent bg-muted/50 pl-8 pr-2.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-border focus:bg-card sm:w-52"
-            />
-          </div>
-
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={prefs.notifyOnReview ? "完成提醒已开启" : "完成提醒已关闭"}
-            onClick={() => updatePrefs({ notifyOnReview: !prefs.notifyOnReview })}
-          >
-            {prefs.notifyOnReview ? (
-              <BellIcon className="size-3.5 text-foreground" />
-            ) : (
-              <BellOffIcon className="size-3.5 text-muted-foreground" />
-            )}
-          </Button>
-
-          <Button size="xs" onClick={() => setAddingTodo(true)}>
-            <PlusIcon className="size-3.5" />
-            {"新建任务"}
-          </Button>
-        </div>
-      </WorkspacePageHeader>
-
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-background/90 px-4 py-2 backdrop-blur-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex rounded-lg bg-muted/55 p-0.5 text-2xs">
-            {(
-              [
-                ["human", "人工推进"],
-                ["all", "全部"],
-                ["auto", "定时/自动"],
-              ] as const
-            ).map(([scope, label]) => (
-              <button
-                key={scope}
-                type="button"
-                onClick={() => updatePrefs({ scope: scope as KanbanScopeFilter })}
-                className={cn(
-                  "rounded-md px-2 py-0.5 font-medium transition-all",
-                  prefs.scope === scope
-                    ? "bg-card text-foreground shadow-2xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="h-3.5 w-px bg-border/70" />
-
-          <div className="inline-flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => updatePrefs({ envFilter: "ALL", projectFilter: "ALL" })}
-              className={cn(
-                "rounded-md px-2 py-1 text-2xs transition-colors",
-                prefs.envFilter === "ALL"
-                  ? "bg-primary/10 font-medium text-primary"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-              )}
-            >
-              {"全部机器"}
-            </button>
-            {environments.map((env) => {
-              const cnt = envCounts.get(env.environmentId) ?? 0;
-              return (
-                <button
-                  key={env.environmentId}
-                  type="button"
-                  onClick={() =>
-                    updatePrefs({
-                      envFilter: prefs.envFilter === env.environmentId ? "ALL" : env.environmentId,
-                      projectFilter: "ALL",
-                    })
-                  }
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-2xs transition-colors",
-                    prefs.envFilter === env.environmentId
-                      ? "bg-primary/10 font-medium text-primary"
-                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "size-1.5 rounded-full",
-                      env.connection.phase === "connected"
-                        ? "bg-success"
-                        : "bg-muted-foreground/45",
-                    )}
-                  />
-                  <span>{shortenHost(env.label)}</span>
-                  <span className="tabular-nums opacity-65">{cnt}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <select
-            value={prefs.projectFilter}
-            onChange={(e) => updatePrefs({ projectFilter: e.currentTarget.value })}
-            className="h-6.5 rounded-md border border-border/70 bg-muted/35 px-2 text-2xs text-foreground outline-none transition-colors hover:bg-muted/60"
-          >
-            <option value="ALL">{"全部项目"}</option>
-            {activeProjects
-              .filter(
-                (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
-              )
-              .map((p) => (
-                <option key={p.key} value={p.key}>
-                  {`${p.project.title} · ${shortenHost(p.hostLabel)}`}
-                </option>
-              ))}
-          </select>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {collections.map((c) => {
-            const active = prefs.collectionFilter === c.id;
-            return (
-              <span
-                key={c.id}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
-                  active
-                    ? "bg-primary/12 text-foreground"
-                    : "bg-muted/50 text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => updatePrefs({ collectionFilter: active ? "ALL" : c.id })}
-                  className="inline-flex items-center gap-1"
-                >
-                  <span className="size-1.5 rounded-full" style={{ backgroundColor: c.color }} />
-                  <span className="font-medium">{c.name}</span>
-                  <span className="tabular-nums opacity-65">{c.threadKeys.length}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="切换专题验收状态"
-                  onClick={() => handleCycleCollectionStatus(c.id)}
-                  className="rounded bg-background/70 px-1 text-2xs hover:text-foreground"
-                >
-                  {collectionStatusLabel(c.status)}
-                </button>
-                <button
-                  type="button"
-                  aria-label="删除专题"
-                  onClick={() => handleDeleteCollection(c.id)}
-                  className="opacity-55 hover:opacity-100"
-                >
-                  <XIcon className="size-2.5" />
-                </button>
-              </span>
-            );
-          })}
-
-          {addingCollection ? (
-            <div className="inline-flex items-center gap-1">
-              <input
-                type="text"
-                autoFocus
-                value={colName}
-                onChange={(e) => setColName(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleCreateCollection();
-                  if (e.key === "Escape") setAddingCollection(false);
-                }}
-                placeholder="专题名，如 重构"
-                className="h-6.5 w-28 rounded-md border border-ring bg-card px-2 text-2xs outline-none"
-              />
-              <Button size="xs" onClick={handleCreateCollection}>
-                {"存"}
-              </Button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAddingCollection(true)}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
-            >
-              <TagIcon className="size-2.5" />
-              {"专题"}
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => updatePrefs({ hideStale48h: !prefs.hideStale48h })}
-            className={cn(
-              "rounded-md px-2 py-1 text-2xs transition-colors",
-              prefs.hideStale48h
-                ? "bg-primary/10 font-medium text-primary"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-            )}
-          >
-            {prefs.hideStale48h ? "仅看 48h 活跃" : "含沉睡"}
-          </button>
-
-          {prefs.view === "board" && !prefs.showTodoColumn ? (
-            <button
-              type="button"
-              onClick={() => updatePrefs({ showTodoColumn: true })}
-              className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
-            >
-              <PanelLeftOpenIcon className="size-3" />
-              {todoCounts.all > 0 ? `展开待处理 (${todoCounts.all})` : "展开待处理"}
-            </button>
-          ) : null}
-        </div>
-      </div>
+      <KanbanHeaderBar
+        prefs={prefs}
+        updatePrefs={updatePrefs}
+        search={search}
+        setSearch={setSearch}
+        searchInputRef={searchInputRef}
+        environments={environments}
+        envCounts={envCounts}
+        activeProjects={activeProjects}
+        collections={collections}
+        addingCollection={addingCollection}
+        setAddingCollection={setAddingCollection}
+        colName={colName}
+        setColName={setColName}
+        onCreateCollection={handleCreateCollection}
+        onCycleCollectionStatus={handleCycleCollectionStatus}
+        onDeleteCollection={handleDeleteCollection}
+        onOpenNewTask={() => setAddingTodo(true)}
+        todoCollapsedCount={todoCounts.all}
+      />
 
       <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
         {prefs.view === "board" ? (
@@ -1798,252 +1299,41 @@ export function KanbanPage() {
             </section>
           </div>
         ) : prefs.view === "projects" ? (
-          <div className="min-h-0 flex-1 overflow-y-auto p-4">
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
-              {projectSummaries.map((proj) => {
-                const runCnt = proj.items.filter((i) => i.isWorking).length;
-                const prCnt = proj.items.reduce((s, i) => s + i.openPrCount, 0);
-                const errCnt = proj.items.filter((i) => i.isError || i.needsInput).length;
-                return (
-                  <section
-                    key={proj.key}
-                    className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-2xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="size-2.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: proj.color }}
-                        />
-                        <span className="truncate text-sm font-semibold text-foreground">
-                          {proj.title}
-                        </span>
-                        <span className="rounded-full bg-muted px-2 py-0.5 text-2xs text-muted-foreground">
-                          {proj.shortHost}
-                        </span>
-                      </div>
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() =>
-                          void handleNewThread(scopeProjectRef(proj.environmentId, proj.projectId))
-                        }
-                      >
-                        <PlusIcon className="size-3" />
-                        {"新对话"}
-                      </Button>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
-                      {runCnt > 0 ? (
-                        <span className="rounded-full bg-info/15 px-2 py-0.5 font-medium text-info">
-                          {`运行中 ${runCnt}`}
-                        </span>
-                      ) : null}
-                      {prCnt > 0 ? (
-                        <span className="rounded-full bg-warning/15 px-2 py-0.5 font-medium text-warning">
-                          {`Open PR ${prCnt}`}
-                        </span>
-                      ) : null}
-                      {errCnt > 0 ? (
-                        <span className="rounded-full bg-destructive/15 px-2 py-0.5 font-medium text-destructive">
-                          {`待处理 ${errCnt}`}
-                        </span>
-                      ) : null}
-                      <span>{`活跃 ${proj.items.length} 条`}</span>
-                    </div>
-
-                    <div className="flex flex-col divide-y divide-border/60 border-t border-border/60 pt-1">
-                      {proj.items.slice(0, 6).map((item) => {
-                        const isEditingRow = editingThreadKey === item.key;
-                        return (
-                          <div
-                            key={item.key}
-                            onClick={() => {
-                              if (!isEditingRow) selectThreadPreview(item.key);
-                            }}
-                            onDoubleClick={() => {
-                              if (!isEditingRow) openThread(item.thread);
-                            }}
-                            className={cn(
-                              "group/proj-row flex cursor-pointer items-center justify-between gap-2 rounded px-1 py-1.5 text-xs transition-colors hover:text-primary",
-                              previewKey === item.key ? "bg-primary/10 text-primary" : "",
-                            )}
-                          >
-                            {isEditingRow ? (
-                              <input
-                                autoFocus
-                                dir="auto"
-                                aria-label="编辑对话名称"
-                                defaultValue={item.thread.title}
-                                onClick={(e) => e.stopPropagation()}
-                                onDoubleClick={(e) => e.stopPropagation()}
-                                onFocus={(e) => e.currentTarget.select()}
-                                onBlur={(e) => commitCardRename(item, e.currentTarget.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                                    e.preventDefault();
-                                    commitCardRename(item, e.currentTarget.value);
-                                  } else if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    cancelCardRename();
-                                  }
-                                }}
-                                className="min-w-0 flex-1 rounded border border-primary/60 bg-background px-1.5 py-0.5 text-xs font-medium text-foreground outline-none"
-                              />
-                            ) : (
-                              <span className="flex min-w-0 items-center gap-1.5 truncate">
-                                {item.isWorking ? (
-                                  <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-info" />
-                                ) : item.isError || item.needsInput ? (
-                                  <span className="size-1.5 shrink-0 rounded-full bg-warning" />
-                                ) : null}
-                                <span className="truncate font-medium">{item.thread.title}</span>
-                              </span>
-                            )}
-                            <span
-                              className="flex shrink-0 items-center gap-1"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {!isEditingRow ? (
-                                <button
-                                  type="button"
-                                  aria-label="重命名对话"
-                                  onClick={() => startCardRename(item.key)}
-                                  className="hidden rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground group-hover/proj-row:inline-flex"
-                                >
-                                  <PencilIcon className="size-3" />
-                                </button>
-                              ) : null}
-                              <span className="text-2xs text-muted-foreground">
-                                {formatAge(item.ageHours)}
-                              </span>
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-          </div>
+          <KanbanProjectsView
+            projectSummaries={projectSummaries}
+            previewKey={previewKey}
+            editingThreadKey={editingThreadKey}
+            onNewThread={(projectRef) => void handleNewThread(projectRef)}
+            onSelectPreview={selectThreadPreview}
+            onOpenFull={(target) => openThread(target.thread)}
+            onStartRename={startCardRename}
+            onCommitRename={commitCardRename}
+            onCancelRename={cancelCardRename}
+          />
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
-                <span className="text-muted-foreground">
-                  {`活跃 ${runningItems.length + confirmItems.length + viewedItems.length} 条 · 已勾选 ${selectedKeys.size} 条`}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setSelectedKeys(new Set(stale3dCandidates.map((t) => t.key)))}
-                  >
-                    {`勾选 >3天 (${stale3dCandidates.length})`}
-                  </Button>
-                  <Button
-                    size="xs"
-                    disabled={selectedKeys.size === 0}
-                    onClick={() => void handleBatchSelected()}
-                  >
-                    {"批量归档"}
-                  </Button>
-                </div>
-              </div>
-              <div className="min-h-0 flex-1 divide-y divide-border/60 overflow-y-auto">
-                {[...runningItems, ...confirmItems, ...viewedItems].map((item) => {
-                  const checked = selectedKeys.has(item.key);
-                  const isEditingRow = editingThreadKey === item.key;
-                  return (
-                    <div
-                      key={item.key}
-                      onClick={() => {
-                        if (!isEditingRow) selectThreadPreview(item.key);
-                      }}
-                      onDoubleClick={() => {
-                        if (!isEditingRow) openThread(item.thread);
-                      }}
-                      className={cn(
-                        "group/list-row grid cursor-pointer grid-cols-[24px_minmax(0,1.6fr)_160px_80px_112px] items-center gap-3 px-3.5 py-2 text-xs hover:bg-muted/40",
-                        previewKey === item.key ? "bg-primary/10" : "",
-                      )}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={() => {
-                          setSelectedKeys((prev) => {
-                            const next = new Set(prev);
-                            if (next.has(item.key)) next.delete(item.key);
-                            else next.add(item.key);
-                            return next;
-                          });
-                        }}
-                      />
-                      {isEditingRow ? (
-                        <input
-                          autoFocus
-                          dir="auto"
-                          aria-label="编辑对话名称"
-                          defaultValue={item.thread.title}
-                          onClick={(e) => e.stopPropagation()}
-                          onDoubleClick={(e) => e.stopPropagation()}
-                          onFocus={(e) => e.currentTarget.select()}
-                          onBlur={(e) => commitCardRename(item, e.currentTarget.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                              e.preventDefault();
-                              commitCardRename(item, e.currentTarget.value);
-                            } else if (e.key === "Escape") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              cancelCardRename();
-                            }
-                          }}
-                          className="min-w-0 rounded border border-primary/60 bg-background px-1.5 py-0.5 text-xs font-medium text-foreground outline-none"
-                        />
-                      ) : (
-                        <span className="truncate font-medium text-foreground">
-                          {item.thread.title}
-                        </span>
-                      )}
-                      <span className="flex items-center gap-1.5 truncate text-muted-foreground">
-                        <span
-                          className="size-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: item.projectColor }}
-                        />
-                        {`${item.projectTitle} · ${item.shortHost}`}
-                      </span>
-                      <span className="text-right text-muted-foreground">
-                        {formatAge(item.ageHours)}
-                      </span>
-                      <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          aria-label="重命名对话"
-                          onClick={() => startCardRename(item.key)}
-                          className="rounded border border-border p-1 text-muted-foreground hover:text-foreground"
-                        >
-                          <PencilIcon className="size-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleSettle(item)}
-                          className="rounded border border-border px-2 py-0.5 text-2xs hover:border-success hover:text-success"
-                        >
-                          {"归档"}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
+          <KanbanListView
+            items={[...runningItems, ...confirmItems, ...viewedItems].sort(comparePinnedThenRecent)}
+            stale3dCandidates={stale3dCandidates}
+            selectedKeys={selectedKeys}
+            previewKey={previewKey}
+            editingThreadKey={editingThreadKey}
+            onSelectStale3d={() => setSelectedKeys(new Set(stale3dCandidates.map((t) => t.key)))}
+            onBatchSettle={() => void handleBatchSelected()}
+            onToggleSelectKey={(key) => {
+              setSelectedKeys((prev) => {
+                const next = new Set(prev);
+                if (next.has(key)) next.delete(key);
+                else next.add(key);
+                return next;
+              });
+            }}
+            onSelectPreview={selectThreadPreview}
+            onOpenFull={(target) => openThread(target.thread)}
+            onStartRename={startCardRename}
+            onCommitRename={commitCardRename}
+            onCancelRename={cancelCardRename}
+            onSettle={handleSettle}
+          />
         )}
 
         {addingTodo ? (
@@ -2089,6 +1379,7 @@ export function KanbanPage() {
             onClose={() => setPreviewKey(null)}
             onOpenFull={() => openThread(previewItem.thread)}
             onSettle={() => handleSettle(previewItem)}
+            onSettleAndNext={() => handleSettleAndNext(previewItem)}
             onUnsettle={() => handleUnsettle(previewItem)}
             onTogglePin={() => handleTogglePin(previewItem)}
             onRename={(nextTitle) => handleRenameThread(previewItem, nextTitle)}

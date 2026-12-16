@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- community Chinese kanban frontend */
+/* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import type { EnvironmentId, ModelSelection } from "@t3tools/contracts";
 import { FolderIcon, ListPlusIcon, SendHorizontalIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

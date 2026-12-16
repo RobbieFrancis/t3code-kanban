@@ -44,10 +44,10 @@ When you run 5–15 AI agents in parallel across projects and machines, a flat s
 ## What you get
 
 - **Stay on the board.** Create a task and hit `Enter` (`Shift+Enter` for newline) — it dispatches directly into **Running** without yanking you away to another view.
-- **Native timeline modal.** Click any card to read the full native T3 conversation, send follow-ups, paste screenshots (`Cmd+V` / `Ctrl+V`), drag files, or switch models and reasoning effort on the fly.
-- **Native read-state sync.** Opening a card syncs T3's visited watermark automatically, so green checkmarks clear across both the board and the stock sidebar.
-- **Inline thread renaming.** Rename any thread right on a Kanban card, inside the modal header, or in Projects and List views — synced natively across devices.
-- **Three views, zero clutter.** Flip between **Board**, **Projects**, and **List** views; filter by host, project, human vs. automated runs, custom collections, or 48h active window.
+- **Full native modal parity.** Click any card (or click a macOS/in-app completion notification) to open a centered native T3 timeline with inline command approvals, `ask_question` choices, one-click Plan Ready approval, PPT/HTML/PDF split preview, image lightbox, and earlier history loading.
+- **Zero-lag continuous follow-ups.** Fire back-to-back messages while the agent is still thinking with instant optimistic rendering, a visible queued tray (`Send now` / cancel), native 3-column model & effort picker with favorites (`★`), `Plan / Default` toggle, and automatic draft persistence.
+- **Native read-state & unified sorting.** Opening a card syncs T3's visited watermark automatically; every column and view sorts **pinned first, then strictly chronological** with subtle 1-line status/reply snippets on cards needing attention.
+- **Inline renaming & keyboard flow.** Rename threads anywhere, press `N` to create a task, `/` to search, `Alt+←/→` to step through cards, or `Cmd+Shift+A` (`Ctrl+Shift+A`) inside the modal to archive and jump straight to the next review item.
 - **100% local & reversible.** Talks only to your own T3 Code server. Zero analytics, zero external servers, zero modifications to the T3 Code app binary.
 
 <p align="center">
@@ -86,10 +86,14 @@ Download and unpack the latest prebuilt release of https://github.com/fingerless
 
 | Shortcut | Action |
 | --- | --- |
+| `N` | Open New Task modal from the board |
+| `/` | Focus the board search input |
 | `Enter` / `Shift+Enter` | Dispatch new task or quick reply / insert newline |
+| `Cmd+Shift+A` / `Ctrl+Shift+A` | Archive current thread inside modal and advance to next review item |
 | `Alt+←` / `Alt+→` | Step to previous / next thread inside preview modal |
-| `Esc` | Cancel inline rename, or close the open modal |
+| `Esc` | Cancel inline rename, close split file preview, or close modal (draft kept) |
 | `Cmd+V` / `Ctrl+V` | Paste screenshots or files directly into new task or reply |
+| Click desktop / toast notification | Jump straight into that thread's Kanban modal |
 | Double-click card | Jump straight into the full native T3 thread view |
 | Double-click modal title | Rename thread inline |
 

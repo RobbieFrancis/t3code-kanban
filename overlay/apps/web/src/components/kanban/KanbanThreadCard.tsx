@@ -1,0 +1,327 @@
+/* oxlint-disable t3code/no-untranslated-copy, shadcn/no-arbitrary-values -- personal Chinese kanban fork */
+import type { DragEvent } from "react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  CircleCheckIcon,
+  GitBranchIcon,
+  PencilIcon,
+  PinIcon,
+  RotateCcwIcon,
+  TagIcon,
+  XIcon,
+} from "lucide-react";
+
+import { cn } from "~/lib/utils";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import type { KanbanCollection } from "./kanbanStorage";
+import { type EnrichedThread, extractCardSnippet, formatAge } from "./kanbanTypes";
+
+export interface KanbanThreadCardProps {
+  readonly item: EnrichedThread;
+  readonly isSelected: boolean;
+  readonly isEditing: boolean;
+  readonly collections: readonly KanbanCollection[];
+  readonly tagMenuOpen: boolean;
+  readonly onDragStart: (e: DragEvent, item: EnrichedThread) => void;
+  readonly onSelectPreview: (key: string) => void;
+  readonly onOpenFull: (item: EnrichedThread) => void;
+  readonly onSettle: (item: EnrichedThread) => void;
+  readonly onUnsettle: (item: EnrichedThread) => void;
+  readonly onStartRename: (key: string) => void;
+  readonly onCommitRename: (item: EnrichedThread, title: string) => void;
+  readonly onCancelRename: () => void;
+  readonly onTogglePin: (item: EnrichedThread) => void;
+  readonly onToggleTagMenu: (key: string) => void;
+  readonly onCloseTagMenu: () => void;
+  readonly onToggleCollection: (colId: string, threadKey: string) => void;
+}
+
+export function KanbanThreadCard({
+  item,
+  isSelected,
+  isEditing,
+  collections,
+  tagMenuOpen,
+  onDragStart,
+  onSelectPreview,
+  onOpenFull,
+  onSettle,
+  onUnsettle,
+  onStartRename,
+  onCommitRename,
+  onCancelRename,
+  onTogglePin,
+  onToggleTagMenu,
+  onCloseTagMenu,
+  onToggleCollection,
+}: KanbanThreadCardProps) {
+  const linkedCols = collections.filter((c) => c.threadKeys.includes(item.key));
+  const modelName = item.thread.modelSelection?.model ?? "";
+  const hasGreenDoneCheck =
+    item.column === "confirm" &&
+    !item.isWorking &&
+    !item.isError &&
+    !item.needsInput &&
+    (item.isUnseenDone || item.isNeverVisitedDone);
+  const snippet = extractCardSnippet(item);
+  const nonDefaultBranch =
+    item.thread.branch && item.thread.branch !== "main" && item.thread.branch !== "master"
+      ? item.thread.branch
+      : null;
+
+  return (
+    <div
+      draggable={!isEditing}
+      onDragStart={(e) => {
+        if (isEditing) {
+          e.preventDefault();
+          return;
+        }
+        onDragStart(e, item);
+      }}
+      onClick={() => {
+        if (!isEditing) onSelectPreview(item.key);
+      }}
+      onDoubleClick={() => {
+        if (!isEditing) onOpenFull(item);
+      }}
+      className={cn(
+        "group relative cursor-pointer rounded-xl border bg-card px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-border/90 hover:shadow-sm",
+        isSelected
+          ? "border-primary bg-primary/5 ring-1 ring-primary"
+          : item.isError
+            ? "border-border/55 border-l-2 border-l-destructive"
+            : item.needsInput
+              ? "border-border/55 border-l-2 border-l-warning"
+              : item.isWorking
+                ? "border-border/55 border-l-2 border-l-info"
+                : hasGreenDoneCheck
+                  ? "border-border/55 border-l-2 border-l-success"
+                  : "border-border/55",
+      )}
+    >
+      <div
+        className="absolute top-2 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 p-0.5 shadow-md ring-1 ring-border/30 backdrop-blur-xs group-hover:flex"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          aria-label="进入完整对话"
+          onClick={() => onOpenFull(item)}
+          className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
+        >
+          <ArrowUpRightIcon className="size-3" />
+          {"进入"}
+        </button>
+        {item.column !== "archived" ? (
+          <button
+            type="button"
+            aria-label="验收归档"
+            onClick={() => onSettle(item)}
+            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-success hover:bg-muted"
+          >
+            <CheckIcon className="size-3" />
+            {"归档"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="恢复到待验收"
+            onClick={() => onUnsettle(item)}
+            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-foreground hover:bg-muted"
+          >
+            <RotateCcwIcon className="size-3" />
+            {"恢复"}
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label="重命名对话"
+          onClick={() => onStartRename(item.key)}
+          className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <PencilIcon className="size-3" />
+        </button>
+        <button
+          type="button"
+          aria-label={item.thread.pinnedAt ? "取消置顶" : "置顶"}
+          onClick={() => onTogglePin(item)}
+          className={cn(
+            "rounded-md p-1 hover:bg-muted",
+            item.thread.pinnedAt ? "text-primary" : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <PinIcon className="size-3" />
+        </button>
+        {collections.length > 0 ? (
+          <button
+            type="button"
+            aria-label="加入专题合集"
+            onClick={() => onToggleTagMenu(item.key)}
+            className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <TagIcon className="size-3" />
+          </button>
+        ) : null}
+      </div>
+
+      {tagMenuOpen ? (
+        <div
+          className="mb-2 flex flex-wrap gap-1 rounded-lg border border-border/70 bg-muted/50 p-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {collections.map((c) => {
+            const linked = c.threadKeys.includes(item.key);
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => onToggleCollection(c.id, item.key)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-2xs transition-colors",
+                  linked
+                    ? "bg-primary/15 font-medium text-foreground"
+                    : "bg-card text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span className="size-1.5 rounded-full" style={{ backgroundColor: c.color }} />
+                {c.name}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            aria-label="关闭专题选择"
+            onClick={onCloseTagMenu}
+            className="ml-auto text-2xs text-muted-foreground hover:text-foreground"
+          >
+            <XIcon className="size-3" />
+          </button>
+        </div>
+      ) : null}
+
+      {isEditing ? (
+        <input
+          autoFocus
+          dir="auto"
+          aria-label="编辑对话名称"
+          defaultValue={item.thread.title}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onFocus={(e) => e.currentTarget.select()}
+          onBlur={(e) => onCommitRename(item, e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              onCommitRename(item, e.currentTarget.value);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              onCancelRename();
+            }
+          }}
+          className="w-full rounded-md border border-primary/60 bg-background px-2 py-1 text-[13px] leading-snug font-medium text-foreground outline-none ring-1 ring-inset ring-primary/30"
+        />
+      ) : (
+        <div className="line-clamp-2 text-[13px] leading-snug font-medium text-card-foreground">
+          {item.isWorking ? (
+            <span className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-info align-middle" />
+          ) : hasGreenDoneCheck ? (
+            <CircleCheckIcon className="mr-1.5 inline-block size-3.5 align-[-2px] text-success" />
+          ) : null}
+          {item.thread.title || "(无标题)"}
+        </div>
+      )}
+
+      {snippet || nonDefaultBranch ? (
+        <div className="mt-1 flex items-center gap-2 truncate text-2xs">
+          {snippet ? (
+            <span
+              className={cn(
+                "truncate",
+                snippet.tone === "error"
+                  ? "text-destructive/90"
+                  : snippet.tone === "warning"
+                    ? "text-warning"
+                    : snippet.tone === "primary"
+                      ? "text-primary/90"
+                      : "text-muted-foreground/80",
+              )}
+            >
+              {snippet.text}
+            </span>
+          ) : null}
+          {nonDefaultBranch ? (
+            <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs text-muted-foreground/75">
+              <GitBranchIcon className="size-2.5" />
+              {nonDefaultBranch}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {linkedCols.length > 0 ? (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {linkedCols.map((c) => (
+            <span
+              key={c.id}
+              className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-2xs text-muted-foreground"
+            >
+              <span className="size-1.5 rounded-full" style={{ backgroundColor: c.color }} />
+              {c.name}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="mt-2 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          <span
+            className="size-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: item.projectColor }}
+          />
+          <span className="truncate">{item.projectTitle}</span>
+          <span className="shrink-0 opacity-60">· {item.shortHost}</span>
+          <span className="shrink-0 opacity-60">· {formatAge(item.ageHours)}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1">
+          {item.needsInput ? (
+            <span className="rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
+              {"待确认"}
+            </span>
+          ) : null}
+          {item.isError ? (
+            <span className="rounded-md bg-destructive/12 px-1.5 py-0.5 font-medium text-destructive">
+              {"中断"}
+            </span>
+          ) : null}
+          {item.openPrCount > 0 ? (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
+              <PullRequestGlyph.pullRequest className="size-2.5" />
+              {item.openPrCount}
+            </span>
+          ) : null}
+          {hasGreenDoneCheck ? (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-success/12 px-1.5 py-0.5 font-medium text-success">
+              <CircleCheckIcon className="size-2.5" />
+              {item.isUnseenDone ? "新完成" : "未查看"}
+            </span>
+          ) : null}
+          {item.thread.pinnedAt !== null ? (
+            <PinIcon className="size-2.5 text-muted-foreground/80" />
+          ) : null}
+          {item.isSnoozed ? (
+            <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs">{"暂缓"}</span>
+          ) : null}
+          {modelName ? (
+            <span className="hidden rounded bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground xl:inline">
+              {modelName.replace("gemini-4-", "g4-").replace("gpt-6.2-", "6.2-")}
+            </span>
+          ) : null}
+        </span>
+      </div>
+    </div>
+  );
+}

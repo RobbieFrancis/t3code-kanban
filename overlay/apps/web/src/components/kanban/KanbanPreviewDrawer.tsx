@@ -3,6 +3,12 @@ import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  buildPendingUserInputAnswers,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveRunlessWorkStartedAt,
@@ -21,6 +27,7 @@ import type {
   ModelSelection,
   OrchestrationV2ThreadProjection,
   ProviderApprovalDecision,
+  ProviderInteractionMode,
   RunId,
   RuntimeRequestId,
 } from "@t3tools/contracts";
@@ -32,9 +39,11 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ListChecksIcon,
   Loader2Icon,
   PencilIcon,
   PinIcon,
+  PlayIcon,
   RotateCcwIcon,
   SendHorizontalIcon,
   SquareIcon,
@@ -48,7 +57,15 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn, newMessageId } from "~/lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
-import { deriveActiveWorkStartedAt, derivePendingApprovals, derivePhase } from "~/session-logic";
+import {
+  deriveActiveWorkStartedAt,
+  derivePendingApprovals,
+  derivePendingUserInputs,
+  derivePhase,
+} from "~/session-logic";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { derivePendingUserInputProgress } from "../../pendingUserInput";
+import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 import { useThreadHistory } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -61,6 +78,7 @@ import {
   DEFAULT_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
 } from "../../types";
+import { ComposerPendingUserInputPanel } from "../chat/ComposerPendingUserInputPanel";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "../chat/ExpandedImageDialog";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
 import { ThreadVisitWatermark } from "../chat/ThreadVisitWatermark";
@@ -109,6 +127,7 @@ interface KanbanPreviewDrawerProps {
   readonly onClose: () => void;
   readonly onOpenFull: () => void;
   readonly onSettle: () => void;
+  readonly onSettleAndNext?: () => void;
   readonly onUnsettle: () => void;
   readonly onTogglePin: () => void;
   readonly onRename: (nextTitle: string) => Promise<boolean>;
@@ -294,6 +313,7 @@ export function KanbanPreviewDrawer({
   onClose,
   onOpenFull,
   onSettle,
+  onSettleAndNext,
   onUnsettle,
   onTogglePin,
   onRename,
@@ -309,7 +329,16 @@ export function KanbanPreviewDrawer({
   const cancelQueuedRun = useOrchestrationCommand(threadEnvironment.cancelQueuedRun);
   const promoteQueuedRun = useOrchestrationCommand(threadEnvironment.promoteQueuedRun);
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue);
+  const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
+    reportFailure: false,
+  });
   const respondToThreadApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const respondToThreadUserInput = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  const dismissThreadUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
   const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
@@ -329,16 +358,34 @@ export function KanbanPreviewDrawer({
     activeRightSurface && activeRightSurface.kind === "file" ? activeRightSurface : null;
   const showFileSplitPane = activeFileSurface !== null && rightPanelRevision > dismissedPanelRev;
 
-  const [replyText, setReplyText] = useState("");
+  const [replyText, setReplyTextState] = useState(
+    () => useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
+  );
+  const setReplyText = (next: string | ((prev: string) => string)) => {
+    setReplyTextState((prev) => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      useComposerDraftStore.getState().setPrompt(threadRef, resolved);
+      return resolved;
+    });
+  };
   const [replyAttachments, setReplyAttachments] = useState<readonly KanbanStagedAttachment[]>([]);
   const [selectedModel, setSelectedModel] = useState<ModelSelection | null>(
     () => item.thread.modelSelection ?? null,
   );
+  const [interactionMode, setInteractionMode] = useState<ProviderInteractionMode>(
+    () => item.thread.interactionMode ?? DEFAULT_INTERACTION_MODE,
+  );
   const [dragOverReply, setDragOverReply] = useState(false);
   const [uploadingCount, setUploadingCount] = useState(0);
+  const [implementingPlan, setImplementingPlan] = useState(false);
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
   const [scrollTrigger, setScrollTrigger] = useState(0);
   const [respondingRequestIds, setRespondingRequestIds] = useState<readonly RuntimeRequestId[]>([]);
+  const [respondingUserInputIds, setRespondingUserInputIds] = useState<RuntimeRequestId[]>([]);
+  const [userInputAnswersByReq, setUserInputAnswersByReq] = useState<
+    Record<string, Record<string, PendingUserInputDraftAnswer>>
+  >({});
+  const [userInputIndexByReq, setUserInputIndexByReq] = useState<Record<string, number>>({});
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const renameHandledRef = useRef(false);
   const attachmentsRef = useRef<readonly KanbanStagedAttachment[]>([]);
@@ -374,11 +421,29 @@ export function KanbanPreviewDrawer({
       } else if (event.altKey && event.key === "ArrowRight" && onNext) {
         event.preventDefault();
         onNext();
+      } else if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "a" &&
+        item.column !== "archived"
+      ) {
+        event.preventDefault();
+        (onSettleAndNext ?? onSettle)();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isEditingTitle, showFileSplitPane, rightPanelRevision, onClose, onPrev, onNext]);
+  }, [
+    isEditingTitle,
+    showFileSplitPane,
+    rightPanelRevision,
+    item.column,
+    onClose,
+    onPrev,
+    onNext,
+    onSettle,
+    onSettleAndNext,
+  ]);
 
   const startTitleEdit = () => {
     renameHandledRef.current = false;
@@ -540,7 +605,7 @@ export function KanbanPreviewDrawer({
           },
           ...(selectedModel ? { modelSelection: selectedModel } : {}),
           runtimeMode: item.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
-          interactionMode: item.thread.interactionMode ?? DEFAULT_INTERACTION_MODE,
+          interactionMode,
           dispatchMode: mode,
         },
       });
@@ -606,6 +671,180 @@ export function KanbanPreviewDrawer({
 
   const handleStopRun = async () => {
     await interruptThreadTurn({ environmentId, input: { threadId } });
+  };
+
+  const handleToggleInteractionMode = async () => {
+    const nextMode: ProviderInteractionMode = interactionMode === "plan" ? "default" : "plan";
+    setInteractionMode(nextMode);
+    await setThreadInteractionMode({
+      environmentId,
+      input: {
+        threadId,
+        interactionMode: nextMode,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  };
+
+  const pendingRequests = projection ? derivePendingThreadRequests(projection) : null;
+  const pendingUserInputs =
+    pendingRequests && pendingRequests.userInputs.length > 0
+      ? derivePendingUserInputs(pendingRequests.userInputs)
+      : [];
+  const activeUserInput = pendingUserInputs[0] ?? null;
+  const activeUserInputAnswers = activeUserInput
+    ? (userInputAnswersByReq[activeUserInput.requestId] ?? {})
+    : {};
+  const activeUserInputIndex = activeUserInput
+    ? (userInputIndexByReq[activeUserInput.requestId] ?? 0)
+    : 0;
+  const activeUserInputProgress = activeUserInput
+    ? derivePendingUserInputProgress(
+        activeUserInput.questions,
+        activeUserInputAnswers,
+        activeUserInputIndex,
+      )
+    : null;
+
+  const submitPendingUserInput = async (
+    requestId: RuntimeRequestId,
+    answersMap: Record<string, PendingUserInputDraftAnswer>,
+  ) => {
+    if (!activeUserInput || activeUserInput.requestId !== requestId) return;
+    const built = buildPendingUserInputAnswers(activeUserInput.questions, answersMap);
+    if (!built) {
+      toastManager.add({ type: "error", title: "请先完成当前问题选择或输入答案" });
+      return;
+    }
+    setRespondingUserInputIds((prev) => (prev.includes(requestId) ? prev : [...prev, requestId]));
+    try {
+      const result = await respondToThreadUserInput({
+        environmentId,
+        input: {
+          threadId,
+          requestId,
+          answers: built,
+        },
+      });
+      if (result._tag === "Failure") {
+        const err = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: "提交回答失败",
+          description: err instanceof Error ? err.message : "请稍后重试",
+        });
+      }
+    } finally {
+      setRespondingUserInputIds((prev) => prev.filter((id) => id !== requestId));
+    }
+  };
+
+  const handleToggleUserInputOption = (questionId: string, optionValue: string): boolean => {
+    if (!activeUserInput) return false;
+    const question = activeUserInput.questions.find((q) => q.id === questionId);
+    if (!question) return false;
+    const reqId = activeUserInput.requestId;
+    const currAnswers = userInputAnswersByReq[reqId] ?? {};
+    const nextAnswer = togglePendingUserInputOptionSelection(
+      question,
+      currAnswers[questionId],
+      optionValue,
+    );
+    const nextMap = { ...currAnswers, [questionId]: nextAnswer };
+    setUserInputAnswersByReq((prev) => ({ ...prev, [reqId]: nextMap }));
+    return true;
+  };
+
+  const handleAdvanceUserInput = () => {
+    if (!activeUserInput || !activeUserInputProgress) return;
+    const reqId = activeUserInput.requestId;
+    const currAnswers = userInputAnswersByReq[reqId] ?? {};
+    const activeQuestion = activeUserInputProgress.activeQuestion;
+    let effectiveAnswers = currAnswers;
+    if (
+      activeQuestion &&
+      replyText.trim().length > 0 &&
+      activeQuestion.allowCustomAnswer !== false
+    ) {
+      effectiveAnswers = {
+        ...currAnswers,
+        [activeQuestion.id]: setPendingUserInputCustomAnswer(
+          activeQuestion,
+          currAnswers[activeQuestion.id],
+          replyText.trim(),
+        ),
+      };
+      setUserInputAnswersByReq((prev) => ({ ...prev, [reqId]: effectiveAnswers }));
+      setReplyText("");
+    }
+    if (!activeUserInputProgress.isLastQuestion) {
+      setUserInputIndexByReq((prev) => ({
+        ...prev,
+        [reqId]: Math.min(activeUserInput.questions.length - 1, activeUserInputIndex + 1),
+      }));
+      return;
+    }
+    void submitPendingUserInput(reqId, effectiveAnswers);
+  };
+
+  const handleDismissUserInput = (requestId: RuntimeRequestId) => {
+    setRespondingUserInputIds((prev) => (prev.includes(requestId) ? prev : [...prev, requestId]));
+    void dismissThreadUserInput({ environmentId, input: { threadId, requestId } }).finally(() => {
+      setRespondingUserInputIds((prev) => prev.filter((id) => id !== requestId));
+    });
+  };
+
+  const latestProposedPlan =
+    projection &&
+    !item.isWorking &&
+    item.thread.hasActionableProposedPlan &&
+    pendingUserInputs.length === 0
+      ? ([...projection.plans].reverse().find((plan) => plan.kind === "proposed_plan") ?? null)
+      : null;
+
+  const handleImplementProposedPlan = async () => {
+    if (!latestProposedPlan || latestProposedPlan.kind !== "proposed_plan" || implementingPlan)
+      return;
+    setImplementingPlan(true);
+    try {
+      setInteractionMode("default");
+      await setThreadInteractionMode({
+        environmentId,
+        input: {
+          threadId,
+          interactionMode: "default",
+          createdAt: new Date().toISOString(),
+        },
+      });
+      const result = await startThreadTurn({
+        environmentId,
+        input: {
+          threadId,
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text: `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${latestProposedPlan.markdown}`,
+            attachments: [],
+          },
+          ...(selectedModel ? { modelSelection: selectedModel } : {}),
+          runtimeMode: item.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+          interactionMode: "default",
+          dispatchMode: "auto",
+        },
+      });
+      if (result._tag === "Failure") {
+        const err = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: "执行方案失败",
+          description: err instanceof Error ? err.message : "请稍后重试",
+        });
+      } else {
+        setScrollTrigger((n) => n + 1);
+      }
+    } finally {
+      setImplementingPlan(false);
+    }
   };
 
   return (
@@ -819,6 +1058,73 @@ export function KanbanPreviewDrawer({
               }}
               className="shrink-0 border-t border-border/55 bg-card px-6 py-3.5"
             >
+              {activeUserInput ? (
+                <div className="mb-2.5 flex flex-col gap-2">
+                  <ComposerPendingUserInputPanel
+                    pendingUserInputs={pendingUserInputs}
+                    cwd={item.workspaceRoot ?? undefined}
+                    threadRef={threadRef}
+                    respondingRequestIds={respondingUserInputIds}
+                    answers={activeUserInputAnswers}
+                    questionIndex={activeUserInputIndex}
+                    onToggleOption={handleToggleUserInputOption}
+                    onAdvance={handleAdvanceUserInput}
+                    onDismiss={handleDismissUserInput}
+                  />
+                  {activeUserInputProgress &&
+                  (activeUserInput.questions.length > 1 ||
+                    activeUserInputProgress.activeQuestion?.multiSelect) ? (
+                    <div className="flex items-center justify-between px-1 text-2xs text-muted-foreground">
+                      <span>
+                        {`问题 ${activeUserInputProgress.questionIndex + 1} / ${activeUserInput.questions.length}`}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {activeUserInputIndex > 0 ? (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() =>
+                              setUserInputIndexByReq((prev) => ({
+                                ...prev,
+                                [activeUserInput.requestId]: Math.max(0, activeUserInputIndex - 1),
+                              }))
+                            }
+                          >
+                            {"上一题"}
+                          </Button>
+                        ) : null}
+                        <Button
+                          size="xs"
+                          disabled={respondingUserInputIds.includes(activeUserInput.requestId)}
+                          onClick={handleAdvanceUserInput}
+                        >
+                          {activeUserInputProgress.isLastQuestion ? "提交回答" : "下一题"}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {latestProposedPlan ? (
+                <div className="mb-2.5 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
+                    <ListChecksIcon className="size-4 shrink-0 text-primary" />
+                    <span className="truncate">
+                      {"方案已就绪，确认后将切回执行模式并按计划落地"}
+                    </span>
+                  </div>
+                  <Button
+                    size="xs"
+                    disabled={implementingPlan}
+                    onClick={() => void handleImplementProposedPlan()}
+                  >
+                    <PlayIcon className="size-3" />
+                    {implementingPlan ? "启动中…" : "批准并执行"}
+                  </Button>
+                </div>
+              ) : null}
+
               {queuedRuns.length > 0 ? (
                 <div className="mb-2.5 flex flex-col gap-1.5 rounded-xl border border-border/65 bg-muted/25 px-3 py-2">
                   <div className="flex items-center justify-between text-2xs font-medium text-muted-foreground">
@@ -908,13 +1214,19 @@ export function KanbanPreviewDrawer({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                       e.preventDefault();
-                      void handleSendReply("auto");
+                      if (activeUserInput) {
+                        handleAdvanceUserInput();
+                      } else {
+                        void handleSendReply("auto");
+                      }
                     }
                   }}
                   placeholder={
-                    item.isWorking
-                      ? "思考中也可连续输入追问，回车即发…"
-                      : "输入回复，可粘贴图片或文件…"
+                    activeUserInput
+                      ? "也可直接输入自定义回答，回车提交…"
+                      : item.isWorking
+                        ? "思考中也可连续输入追问，回车即发…"
+                        : "输入回复，可粘贴图片或文件…"
                   }
                   className="min-h-10 max-h-40 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
                 />
@@ -932,6 +1244,24 @@ export function KanbanPreviewDrawer({
                       placement="top"
                       compact
                     />
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleInteractionMode()}
+                      aria-label={
+                        interactionMode === "plan"
+                          ? "当前为 Plan 规划模式，点击切回默认"
+                          : "切换为 Plan 规划模式"
+                      }
+                      className={cn(
+                        "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                        interactionMode === "plan"
+                          ? "border-primary/40 bg-primary/12 text-primary"
+                          : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                      )}
+                    >
+                      <ListChecksIcon className="size-3" />
+                      {interactionMode === "plan" ? "Plan" : "默认"}
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-1.5">
