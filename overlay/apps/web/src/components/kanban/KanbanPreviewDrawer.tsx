@@ -1,9 +1,23 @@
 /* oxlint-disable t3code/no-untranslated-copy -- community Chinese kanban frontend */
+import { useAtomValue } from "@effect/atom-react";
+import type { LegendListRef } from "@legendapp/list/react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  deriveRunlessWorkStartedAt,
+  deriveThreadActivityRun,
+  deriveThreadStructureRuntime,
+} from "@t3tools/client-runtime/state/thread-execution";
+import { createQuestionHistoryProjector } from "@t3tools/client-runtime/state/thread-requests";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
-import type { ModelSelection, RunId } from "@t3tools/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  ModelSelection,
+  OrchestrationV2ThreadProjection,
+  RunId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import {
   AlertTriangleIcon,
@@ -22,16 +36,29 @@ import {
   SquareIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
+import { useAssetUrls } from "~/assets/assetUrls";
+import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
+import { useTheme } from "~/hooks/useTheme";
 import { cn, newMessageId } from "~/lib/utils";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "../../types";
-import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
+import {
+  type ChatFileAttachment,
+  DEFAULT_INTERACTION_MODE,
+  DEFAULT_RUNTIME_MODE,
+} from "../../types";
+import { ExpandedImageDialogHost, openExpandedImagePreview } from "../chat/ExpandedImageDialog";
+import { MessagesTimeline } from "../chat/MessagesTimeline";
 import { ThreadVisitWatermark } from "../chat/ThreadVisitWatermark";
+import { ScrollToEndButton } from "../chat/TimelineOverlays";
 import type { TurnItemSource } from "../chat/timelineRowContext";
+import { useTimelineFollow } from "../chat/useTimelineFollow";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -47,11 +74,14 @@ import {
 } from "./kanbanAttachments";
 import { KanbanModelPicker } from "./KanbanModelPicker";
 
+const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+
 export interface PreviewThreadItem {
   readonly key: string;
   readonly thread: EnvironmentThreadShell;
   readonly projectTitle: string;
   readonly projectColor: string;
+  readonly workspaceRoot: string | null;
   readonly hostLabel: string;
   readonly shortHost: string;
   readonly isWorking: boolean;
@@ -78,9 +108,134 @@ interface KanbanPreviewDrawerProps {
   readonly onRename: (nextTitle: string) => Promise<boolean>;
 }
 
-const EMPTY_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
-const emptyAttachmentUrls = () => EMPTY_ATTACHMENT_URLS;
+const NO_TURN_DIFFS: ReadonlyArray<never> = [];
+const NO_OPTIMISTIC_MESSAGES: ReadonlyArray<never> = [];
 const ignore = () => {};
+
+function KanbanNativeTimeline({
+  itemKey,
+  environmentId,
+  workspaceRoot,
+  projection,
+  turnItemSource,
+  onFileOpen,
+}: {
+  readonly itemKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly workspaceRoot: string | null;
+  readonly projection: OrchestrationV2ThreadProjection;
+  readonly turnItemSource: TurnItemSource;
+  readonly onFileOpen: (file: ChatFileAttachment) => void;
+}) {
+  const listRef = useRef<LegendListRef | null>(null);
+  const { resolvedTheme } = useTheme();
+  const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
+  const items = projectQuestionHistory(projection);
+
+  const imageResources: Array<Extract<AssetResource, { _tag: "attachment" }>> = [];
+  for (const row of items) {
+    if (row.item.type !== "user_message") continue;
+    for (const att of row.item.attachments) {
+      if (att.type !== "image") continue;
+      imageResources.push({
+        _tag: "attachment",
+        attachmentId: att.id,
+        fileName: att.name,
+        mimeType: att.mimeType,
+        disposition: "inline",
+      });
+    }
+  }
+  const resolvedImageUrls = useAssetUrls(environmentId, imageResources);
+  const attachmentUrlById = new Map<string, string>();
+  for (let i = 0; i < imageResources.length; i += 1) {
+    const url = resolvedImageUrls[i];
+    const resource = imageResources[i];
+    if (url && resource) {
+      attachmentUrlById.set(resource.attachmentId, url);
+    }
+  }
+
+  const entries = useIncrementalTimelineEntries(itemKey, {
+    visibleTurnItems: items,
+    optimisticMessages: NO_OPTIMISTIC_MESSAGES,
+    attachmentUrlById,
+    attempts: projection.attempts,
+    nodes: projection.nodes,
+    plans: projection.plans,
+  });
+
+  const activityRun = deriveThreadActivityRun(projection);
+  const runtime = deriveThreadStructureRuntime(projection);
+  const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+  const isWorking = derivePhase(runtime) === "running" || runlessWorkStartedAt !== null;
+  const workStartedAt =
+    deriveActiveWorkStartedAt(activityRun, runtime, null) ?? runlessWorkStartedAt;
+  const runningRunId = runtime?.activeRunId ?? null;
+
+  const follow = useTimelineFollow({
+    legendListRef: listRef,
+    composerTimelineInset: 0,
+    routeThreadKey: itemKey,
+    activeThreadKey: itemKey,
+    isServerThread: true,
+    serverProjection: projection,
+    threadStatus: "live",
+    activeActivityRun: activityRun,
+    activeRunningTurnId: runningRunId,
+    timelineEntries: entries,
+    timelineAnchorMessageId: null,
+    setTimelineAnchor: ignore,
+  });
+
+  return (
+    <div className="relative min-h-0 flex-1">
+      <MessagesTimeline
+        listRef={listRef}
+        timelineEntries={entries}
+        isWorking={isWorking}
+        activeTurnStartedAt={workStartedAt}
+        latestRun={activityRun}
+        runningRunId={runningRunId}
+        turnDiffSummaries={NO_TURN_DIFFS}
+        runs={projection.runs}
+        routeThreadKey={itemKey}
+        onOpenThread={ignore}
+        supportsConversationRollback={false}
+        onRevertToTurnCount={ignore}
+        isRevertingCheckpoint={false}
+        onImageExpand={(preview) => openExpandedImagePreview(itemKey, preview)}
+        onFileOpen={onFileOpen}
+        onFileDownload={onFileOpen}
+        turnItemSource={turnItemSource}
+        historyControls={undefined}
+        activeThreadEnvironmentId={environmentId}
+        markdownCwd={workspaceRoot ?? undefined}
+        resolvedTheme={resolvedTheme}
+        timestampFormat="locale"
+        workspaceRoot={workspaceRoot ?? undefined}
+        anchorMessageId={null}
+        onAnchorReady={ignore}
+        onAnchorSizeChanged={ignore}
+        contentInsetEndAdjustment={0}
+        emptyPlaceholderInset={0}
+        liveFollowEnabled={follow.timelineLiveFollowEnabled}
+        onIsAtEndChange={follow.onIsAtEndChangeStable}
+        onViewportAttach={follow.attachTimelineViewport}
+        onFooterGrow={follow.onTimelineFooterGrowStable}
+        footer={null}
+      />
+      {follow.showScrollToBottom ? (
+        <ScrollToEndButton
+          summary={null}
+          bottom={4}
+          onScrollToEnd={() => follow.scrollToEnd(true)}
+        />
+      ) : null}
+      <ExpandedImageDialogHost threadKey={itemKey} />
+    </div>
+  );
+}
 
 export function KanbanPreviewDrawer({
   item,
@@ -96,12 +251,28 @@ export function KanbanPreviewDrawer({
   onRename,
 }: KanbanPreviewDrawerProps) {
   const { environmentId, id: threadId } = item.thread;
+  const threadRef = scopeThreadRef(environmentId, threadId);
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const serverConfig = serverConfigs.get(environmentId);
   const threadState = useEnvironmentThread(environmentId, threadId);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn);
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn);
   const cancelQueuedRun = useOrchestrationCommand(threadEnvironment.cancelQueuedRun);
   const promoteQueuedRun = useOrchestrationCommand(threadEnvironment.promoteQueuedRun);
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue);
+
+  const activeRightSurface = useRightPanelStore((state) =>
+    selectActiveRightPanelSurface(state.byThreadKey, threadRef),
+  );
+  const rightPanelRevision = useRightPanelStore(
+    (state) => state.userActionRevisionByThreadKey[item.key] ?? 0,
+  );
+  const [dismissedPanelRev, setDismissedPanelRev] = useState(
+    () => useRightPanelStore.getState().userActionRevisionByThreadKey[item.key] ?? 0,
+  );
+  const activeFileSurface =
+    activeRightSurface && activeRightSurface.kind === "file" ? activeRightSurface : null;
+  const showFileSplitPane = activeFileSurface !== null && rightPanelRevision > dismissedPanelRev;
 
   const [replyText, setReplyText] = useState("");
   const [replyAttachments, setReplyAttachments] = useState<readonly KanbanStagedAttachment[]>([]);
@@ -133,7 +304,11 @@ export function KanbanPreviewDrawer({
         return;
       }
       if (event.key === "Escape") {
-        onClose();
+        if (showFileSplitPane) {
+          setDismissedPanelRev(rightPanelRevision);
+        } else {
+          onClose();
+        }
       } else if (event.altKey && event.key === "ArrowLeft" && onPrev) {
         event.preventDefault();
         onPrev();
@@ -144,7 +319,7 @@ export function KanbanPreviewDrawer({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isEditingTitle, onClose, onPrev, onNext]);
+  }, [isEditingTitle, showFileSplitPane, rightPanelRevision, onClose, onPrev, onNext]);
 
   const startTitleEdit = () => {
     renameHandledRef.current = false;
@@ -276,10 +451,13 @@ export function KanbanPreviewDrawer({
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-3 backdrop-blur-md sm:p-6"
     >
-      <ThreadVisitWatermark threadRef={scopeThreadRef(environmentId, threadId)} />
+      <ThreadVisitWatermark threadRef={threadRef} />
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border/65 bg-card shadow-2xl ring-1 ring-border/25"
+        className={cn(
+          "flex h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-border/65 bg-card shadow-2xl ring-1 ring-border/25 transition-[max-width] duration-200",
+          showFileSplitPane ? "max-w-[94vw]" : "max-w-5xl",
+        )}
       >
         {/* Refined Header */}
         <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/55 bg-card px-6 py-4">
@@ -439,47 +617,44 @@ export function KanbanPreviewDrawer({
           ) : null}
         </div>
 
-        {/* Native T3 Chat Timeline */}
-        <div
-          data-chat-canvas
-          className="flex min-h-0 flex-1 flex-col bg-background [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
-        >
-          {loadError ? (
-            <div className="mx-5 mt-4 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
-              {`加载对话失败：${loadError}`}
-            </div>
-          ) : null}
-
-          {isLoading ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
-              <Loader2Icon className="size-5 animate-spin text-primary" />
-              <span>{`正在从 ${item.shortHost} 加载原生对话…`}</span>
-            </div>
-          ) : projection ? (
-            <ReadOnlyThreadTimeline
-              threadKey={`kanban-modal-${encodeURIComponent(item.key)}`}
-              projection={projection}
-              historyControls={undefined}
-              turnItemSource={turnItemSource}
-              attachmentUrls={emptyAttachmentUrls}
-              onImageExpand={ignore}
-              onFileOpen={ignore}
-              renderHtmlRender={() => (
-                <p className="chat-content-lane text-xs text-muted-foreground">
-                  {"交互图表请在右上角「进主窗口」查看完整视图。"}
-                </p>
-              )}
+        {/* Main Body: Native Timeline + Optional Split File/PPT Preview Pane */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {/* Native T3 Chat Timeline */}
+            <div
+              data-chat-canvas
+              className="flex min-h-0 flex-1 flex-col bg-background [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
             >
-              {() => null}
-            </ReadOnlyThreadTimeline>
-          ) : (
-            <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground/75">
-              <span>{"暂无对话记录"}</span>
-            </div>
-          )}
-        </div>
+              {loadError ? (
+                <div className="mx-5 mt-4 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive">
+                  {`加载对话失败：${loadError}`}
+                </div>
+              ) : null}
 
-        {/* Unified Native-Style Reply Composer */}
+              {isLoading ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                  <Loader2Icon className="size-5 animate-spin text-primary" />
+                  <span>{`正在从 ${item.shortHost} 加载原生对话…`}</span>
+                </div>
+              ) : projection ? (
+                <KanbanNativeTimeline
+                  itemKey={item.key}
+                  environmentId={environmentId}
+                  workspaceRoot={item.workspaceRoot}
+                  projection={projection}
+                  turnItemSource={turnItemSource}
+                  onFileOpen={(attachment) => {
+                    useRightPanelStore.getState().openAttachment(threadRef, attachment);
+                  }}
+                />
+              ) : (
+                <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground/75">
+                  <span>{"暂无对话记录"}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Unified Native-Style Reply Composer */}
         <div
           onDragOver={(e) => {
             if (!e.dataTransfer.types.includes("Files")) return;
@@ -588,7 +763,9 @@ export function KanbanPreviewDrawer({
                 }
               }}
               placeholder={
-                item.isWorking ? "思考中也可继续输入，回车即追问或排队…" : "输入回复，可粘贴图片或文件…"
+                item.isWorking
+                  ? "思考中也可继续输入，回车即追问或排队…"
+                  : "输入回复，可粘贴图片或文件…"
               }
               className="min-h-10 max-h-32 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
             />
@@ -638,6 +815,72 @@ export function KanbanPreviewDrawer({
               </div>
             </div>
           </div>
+        </div>
+          </div>
+
+          {showFileSplitPane && activeFileSurface ? (
+            <div className="flex min-h-0 w-[48%] min-w-96 flex-col border-l border-border/60 bg-background">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/55 bg-card px-3.5 py-2">
+                <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                  {activeFileSurface.attachment?.name ?? activeFileSurface.relativePath ?? "文件预览"}
+                </span>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="关闭文件预览"
+                  onClick={() => setDismissedPanelRev(rightPanelRevision)}
+                >
+                  <XIcon className="size-3.5" />
+                </Button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <Suspense
+                  fallback={
+                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                      <Loader2Icon className="size-4 animate-spin" />
+                    </div>
+                  }
+                >
+                  <FilePreviewPanel
+                    key={`${environmentId}:${activeFileSurface.id}`}
+                    environmentId={environmentId}
+                    cwd={item.workspaceRoot ?? ""}
+                    projectName={item.projectTitle}
+                    projectId={item.thread.projectId}
+                    threadRef={threadRef}
+                    composerDraftTarget={threadRef}
+                    keybindings={serverConfig?.keybindings ?? []}
+                    availableEditors={serverConfig?.availableEditors ?? []}
+                    openInShortcutEnabled={false}
+                    relativePath={activeFileSurface.relativePath}
+                    {...(activeFileSurface.attachment
+                      ? { attachment: activeFileSurface.attachment }
+                      : {})}
+                    revealLine={activeFileSurface.revealLine ?? null}
+                    revealRequestId={activeFileSurface.revealRequestId}
+                    onOpenFile={(relPath, tabMode) =>
+                      useRightPanelStore.getState().openFile(threadRef, relPath, undefined, tabMode)
+                    }
+                    onNavigateFolder={(relPath, folderTrail, keepSource) =>
+                      useRightPanelStore
+                        .getState()
+                        .navigateFolder(
+                          threadRef,
+                          activeFileSurface.id,
+                          relPath,
+                          folderTrail,
+                          keepSource,
+                        )
+                    }
+                    folderTrail={activeFileSurface.folderTrail}
+                    onPendingChange={ignore}
+                    selectedFilePending={false}
+                    workspaceMutationId={null}
+                  />
+                </Suspense>
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

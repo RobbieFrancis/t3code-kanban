@@ -122,6 +122,7 @@ interface EnrichedThread {
   readonly thread: EnvironmentThreadShell;
   readonly projectTitle: string;
   readonly projectColor: string;
+  readonly workspaceRoot: string | null;
   readonly hostLabel: string;
   readonly shortHost: string;
   readonly isWorking: boolean;
@@ -309,6 +310,7 @@ export function KanbanPage() {
       thread,
       projectTitle: pEntry?.project.title ?? "未分类",
       projectColor: pEntry?.color ?? hashColor(String(thread.projectId)),
+      workspaceRoot: pEntry?.project.workspaceRoot ?? null,
       hostLabel,
       shortHost: shortenHost(hostLabel),
       isWorking,
@@ -2095,6 +2097,7 @@ export function KanbanPage() {
               thread: previewItem.thread,
               projectTitle: previewItem.projectTitle,
               projectColor: previewItem.projectColor,
+              workspaceRoot: previewItem.workspaceRoot,
               hostLabel: previewItem.hostLabel,
               shortHost: previewItem.shortHost,
               isWorking: previewItem.isWorking,
