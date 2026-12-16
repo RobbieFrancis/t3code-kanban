@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy -- community Chinese kanban frontend */
+/* oxlint-disable t3code/no-untranslated-copy -- personal Chinese kanban fork */
 import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -9,14 +9,20 @@ import {
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { createQuestionHistoryProjector } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  createQuestionHistoryProjector,
+  derivePendingThreadRequests,
+} from "@t3tools/client-runtime/state/thread-requests";
+import { shouldShowLoadEarlierControl } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import type {
   AssetResource,
   EnvironmentId,
   ModelSelection,
   OrchestrationV2ThreadProjection,
+  ProviderApprovalDecision,
   RunId,
+  RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import {
@@ -26,8 +32,6 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  ClockIcon,
-  GitBranchIcon,
   Loader2Icon,
   PencilIcon,
   PinIcon,
@@ -40,21 +44,25 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { useAssetUrls } from "~/assets/assetUrls";
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { cn, newMessageId } from "~/lib/utils";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
-import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
+import { deriveActiveWorkStartedAt, derivePendingApprovals, derivePhase } from "~/session-logic";
+import { useThreadHistory } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
   type ChatFileAttachment,
+  type ChatMessage,
   DEFAULT_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
 } from "../../types";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "../chat/ExpandedImageDialog";
-import { MessagesTimeline } from "../chat/MessagesTimeline";
+import { MessagesTimeline, type MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
 import { ThreadVisitWatermark } from "../chat/ThreadVisitWatermark";
 import { ScrollToEndButton } from "../chat/TimelineOverlays";
 import type { TurnItemSource } from "../chat/timelineRowContext";
@@ -96,20 +104,18 @@ export interface PreviewThreadItem {
 
 interface KanbanPreviewDrawerProps {
   readonly item: PreviewThreadItem;
-  readonly positionLabel?: string;
   readonly onPrev?: () => void;
   readonly onNext?: () => void;
   readonly onClose: () => void;
   readonly onOpenFull: () => void;
   readonly onSettle: () => void;
   readonly onUnsettle: () => void;
-  readonly onSnooze48h: () => void;
   readonly onTogglePin: () => void;
   readonly onRename: (nextTitle: string) => Promise<boolean>;
 }
 
 const NO_TURN_DIFFS: ReadonlyArray<never> = [];
-const NO_OPTIMISTIC_MESSAGES: ReadonlyArray<never> = [];
+const NO_PENDING_APPROVALS: ReturnType<typeof derivePendingApprovals> = [];
 const ignore = () => {};
 
 function KanbanNativeTimeline({
@@ -118,6 +124,11 @@ function KanbanNativeTimeline({
   workspaceRoot,
   projection,
   turnItemSource,
+  optimisticMessages,
+  scrollTrigger,
+  historyControls,
+  respondingRequestIds,
+  onRespondToApproval,
   onFileOpen,
 }: {
   readonly itemKey: string;
@@ -125,12 +136,40 @@ function KanbanNativeTimeline({
   readonly workspaceRoot: string | null;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly turnItemSource: TurnItemSource;
+  readonly optimisticMessages: readonly ChatMessage[];
+  readonly scrollTrigger: number;
+  readonly historyControls: MessagesTimelineHistoryControls | undefined;
+  readonly respondingRequestIds: readonly RuntimeRequestId[];
+  readonly onRespondToApproval: (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+    feedback?: string,
+  ) => Promise<unknown>;
   readonly onFileOpen: (file: ChatFileAttachment) => void;
 }) {
   const listRef = useRef<LegendListRef | null>(null);
   const { resolvedTheme } = useTheme();
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
   const items = projectQuestionHistory(projection);
+
+  const acknowledgedUserMessageIds = new Set<string>();
+  for (const row of items) {
+    if (row.item.type === "user_message" && row.item.messageId) {
+      acknowledgedUserMessageIds.add(row.item.messageId);
+    }
+  }
+  for (const message of projection.messages) {
+    if (message.role === "user") acknowledgedUserMessageIds.add(message.id);
+  }
+  const visibleOptimisticMessages = optimisticMessages.filter(
+    (msg) => !acknowledgedUserMessageIds.has(msg.id),
+  );
+
+  const pendingRequests = derivePendingThreadRequests(projection);
+  const pendingApprovals =
+    pendingRequests.approvals.length === 0
+      ? NO_PENDING_APPROVALS
+      : derivePendingApprovals(pendingRequests.approvals);
 
   const imageResources: Array<Extract<AssetResource, { _tag: "attachment" }>> = [];
   for (const row of items) {
@@ -158,7 +197,7 @@ function KanbanNativeTimeline({
 
   const entries = useIncrementalTimelineEntries(itemKey, {
     visibleTurnItems: items,
-    optimisticMessages: NO_OPTIMISTIC_MESSAGES,
+    optimisticMessages: visibleOptimisticMessages,
     attachmentUrlById,
     attempts: projection.attempts,
     nodes: projection.nodes,
@@ -188,6 +227,14 @@ function KanbanNativeTimeline({
     setTimelineAnchor: ignore,
   });
 
+  const scrollToEndStable = useStableCallback(follow.scrollToEnd);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls timeline to bottom whenever user fires a new message
+  useEffect(() => {
+    if (scrollTrigger > 0) {
+      scrollToEndStable(true);
+    }
+  }, [scrollTrigger, scrollToEndStable]);
+
   return (
     <div className="relative min-h-0 flex-1">
       <MessagesTimeline
@@ -208,7 +255,10 @@ function KanbanNativeTimeline({
         onFileOpen={onFileOpen}
         onFileDownload={onFileOpen}
         turnItemSource={turnItemSource}
-        historyControls={undefined}
+        historyControls={historyControls}
+        pendingApprovals={pendingApprovals}
+        respondingRequestIds={respondingRequestIds}
+        onRespondToApproval={onRespondToApproval}
         activeThreadEnvironmentId={environmentId}
         markdownCwd={workspaceRoot ?? undefined}
         resolvedTheme={resolvedTheme}
@@ -239,14 +289,12 @@ function KanbanNativeTimeline({
 
 export function KanbanPreviewDrawer({
   item,
-  positionLabel,
   onPrev,
   onNext,
   onClose,
   onOpenFull,
   onSettle,
   onUnsettle,
-  onSnooze48h,
   onTogglePin,
   onRename,
 }: KanbanPreviewDrawerProps) {
@@ -255,11 +303,18 @@ export function KanbanPreviewDrawer({
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const serverConfig = serverConfigs.get(environmentId);
   const threadState = useEnvironmentThread(environmentId, threadId);
+  const serverThreadHistory = useThreadHistory(threadRef);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn);
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn);
   const cancelQueuedRun = useOrchestrationCommand(threadEnvironment.cancelQueuedRun);
   const promoteQueuedRun = useOrchestrationCommand(threadEnvironment.promoteQueuedRun);
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue);
+  const respondToThreadApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    reportFailure: false,
+  });
 
   const activeRightSurface = useRightPanelStore((state) =>
     selectActiveRightPanelSurface(state.byThreadKey, threadRef),
@@ -280,10 +335,14 @@ export function KanbanPreviewDrawer({
     () => item.thread.modelSelection ?? null,
   );
   const [dragOverReply, setDragOverReply] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
+  const [scrollTrigger, setScrollTrigger] = useState(0);
+  const [respondingRequestIds, setRespondingRequestIds] = useState<readonly RuntimeRequestId[]>([]);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const renameHandledRef = useRef(false);
   const attachmentsRef = useRef<readonly KanbanStagedAttachment[]>([]);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [turnItemSource] = useState<TurnItemSource>(() => ({
     detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
@@ -371,12 +430,102 @@ export function KanbanPreviewDrawer({
   const queuedRuns = queueWorkflow?.queuedRuns ?? [];
   const activeRunId = queueWorkflow?.activeRun?.id ?? null;
 
+  const threadHistoryControls = (() => {
+    const historyGaps = serverThreadHistory.gaps ?? [];
+    if (!shouldShowLoadEarlierControl(serverThreadHistory) && historyGaps.length === 0) {
+      return undefined;
+    }
+    return {
+      hasMoreHistory: serverThreadHistory.hasMoreHistory,
+      loading: serverThreadHistory.loading,
+      error: serverThreadHistory.error,
+      gaps: historyGaps,
+      onLoadEarlier: (throughEntryId, runId) => {
+        void loadEarlierThreadHistory({
+          environmentId,
+          input: {
+            threadId,
+            ...(throughEntryId === undefined ? {} : { throughEntryId, detach: true }),
+            ...(runId === undefined ? {} : { runId }),
+          },
+        });
+      },
+      onLoadGap: (gapSeamItemId) =>
+        loadEarlierThreadHistory({
+          environmentId,
+          input: { threadId, gapSeamItemId },
+        }),
+    };
+  })() as MessagesTimelineHistoryControls | undefined;
+
+  const handleRespondToApproval = async (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+    feedback?: string,
+  ) => {
+    setRespondingRequestIds((existing) =>
+      existing.includes(requestId) ? existing : [...existing, requestId],
+    );
+    try {
+      const result = await respondToThreadApproval({
+        environmentId,
+        input: {
+          threadId,
+          requestId,
+          decision,
+          ...(feedback === undefined ? {} : { feedback }),
+        },
+      });
+      if (result._tag === "Failure") {
+        const err = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: "审批操作失败",
+          description: err instanceof Error ? err.message : "请稍后重试",
+        });
+      }
+    } finally {
+      setRespondingRequestIds((existing) => existing.filter((id) => id !== requestId));
+    }
+  };
+
   const handleSendReply = async (mode: "auto" | "queue" = "auto") => {
     const text = replyText.trim();
     const staged = replyAttachments;
-    if ((!text && staged.length === 0) || sending) return;
-    setSending(true);
+    if (!text && staged.length === 0) return;
+
+    const messageId = newMessageId();
+    const effectiveText = text || "请查看附上的图片或文件。";
+    const nowIso = new Date().toISOString();
+
     setReplyText("");
+    attachmentsRef.current = [];
+    setReplyAttachments([]);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.focus();
+    }
+
+    if (mode === "auto") {
+      setOptimisticMessages((prev) => [
+        ...prev,
+        {
+          id: messageId,
+          role: "user",
+          text: effectiveText,
+          runId: null,
+          streaming: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      ]);
+      setScrollTrigger((n) => n + 1);
+    }
+
+    if (staged.length > 0) {
+      setUploadingCount((c) => c + 1);
+    }
+
     try {
       const uploadedAttachments = await uploadKanbanAttachmentsForTurn(environmentId, staged);
       const result = await startThreadTurn({
@@ -384,9 +533,9 @@ export function KanbanPreviewDrawer({
         input: {
           threadId,
           message: {
-            messageId: newMessageId(),
+            messageId,
             role: "user",
-            text: text || "请查看附上的图片或文件。",
+            text: effectiveText,
             attachments: uploadedAttachments,
           },
           ...(selectedModel ? { modelSelection: selectedModel } : {}),
@@ -396,7 +545,15 @@ export function KanbanPreviewDrawer({
         },
       });
       if (result._tag === "Failure") {
-        setReplyText(text);
+        setOptimisticMessages((prev) => prev.filter((m) => m.id !== messageId));
+        setReplyText((curr) => (curr ? curr : text));
+        if (staged.length > 0) {
+          setReplyAttachments((curr) => {
+            const next = [...staged, ...curr];
+            attachmentsRef.current = next;
+            return next;
+          });
+        }
         const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
@@ -409,18 +566,26 @@ export function KanbanPreviewDrawer({
             URL.revokeObjectURL(att.previewUrl);
           }
         }
-        attachmentsRef.current = [];
-        setReplyAttachments([]);
       }
     } catch (err) {
-      setReplyText(text);
+      setOptimisticMessages((prev) => prev.filter((m) => m.id !== messageId));
+      setReplyText((curr) => (curr ? curr : text));
+      if (staged.length > 0) {
+        setReplyAttachments((curr) => {
+          const next = [...staged, ...curr];
+          attachmentsRef.current = next;
+          return next;
+        });
+      }
       toastManager.add({
         type: "error",
         title: "附件上传或发送失败",
         description: err instanceof Error ? err.message : "请稍后重试",
       });
     } finally {
-      setSending(false);
+      if (staged.length > 0) {
+        setUploadingCount((c) => Math.max(0, c - 1));
+      }
     }
   };
 
@@ -459,33 +624,82 @@ export function KanbanPreviewDrawer({
           showFileSplitPane ? "max-w-[94vw]" : "max-w-5xl",
         )}
       >
-        {/* Refined Header */}
-        <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/55 bg-card px-6 py-4">
+        {/* Minimal Single-Row Header */}
+        <div className="flex shrink-0 flex-col gap-2 border-b border-border/50 bg-card/95 px-5 py-3">
           <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
               <span
-                className="size-2 shrink-0 rounded-full"
+                className={cn("size-2 shrink-0 rounded-full", item.isWorking && "animate-pulse")}
                 style={{ backgroundColor: item.projectColor }}
               />
-              <span className="truncate font-medium text-foreground">{item.projectTitle}</span>
-              <span className="opacity-40">/</span>
-              <span>{item.shortHost}</span>
-              <span className="opacity-40">·</span>
-              <span>{item.ageLabel}</span>
-              {item.thread.branch ? (
-                <span className="inline-flex items-center gap-0.5 rounded-md bg-muted/70 px-1.5 py-0.5 font-mono text-2xs text-foreground/80">
-                  <GitBranchIcon className="size-2.5" />
-                  {item.thread.branch}
-                </span>
-              ) : null}
-              {positionLabel ? (
-                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 tabular-nums text-2xs">
-                  {positionLabel}
-                </span>
-              ) : null}
+              {isEditingTitle ? (
+                <input
+                  autoFocus
+                  dir="auto"
+                  aria-label="编辑对话名称"
+                  defaultValue={item.thread.title}
+                  onFocus={(e) => e.currentTarget.select()}
+                  onBlur={(e) => commitTitleEdit(e.currentTarget.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      commitTitleEdit(e.currentTarget.value);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      cancelTitleEdit();
+                    }
+                  }}
+                  className="min-w-0 flex-1 rounded-md border border-primary/55 bg-background px-2 py-0.5 text-sm font-semibold tracking-tight text-foreground outline-none ring-1 ring-inset ring-primary/25"
+                />
+              ) : (
+                <div className="group/modal-title flex min-w-0 items-center gap-1.5">
+                  <h2
+                    onDoubleClick={startTitleEdit}
+                    className="min-w-0 cursor-text select-text truncate text-sm font-semibold tracking-tight text-foreground"
+                  >
+                    {item.thread.title || "(无标题)"}
+                  </h2>
+                  <button
+                    type="button"
+                    aria-label="重命名对话"
+                    onClick={startTitleEdit}
+                    className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground/50 opacity-0 transition-opacity hover:bg-muted hover:text-foreground group-hover/modal-title:opacity-100 focus-visible:opacity-100"
+                  >
+                    <PencilIcon className="size-3" />
+                  </button>
+                </div>
+              )}
+              <span className="hidden shrink-0 rounded-md bg-muted/55 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground sm:inline-block">
+                {item.projectTitle}
+              </span>
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {item.column !== "archived" ? (
+                <Button size="xs" variant="ghost" onClick={onSettle}>
+                  <CheckIcon className="size-3.5" />
+                  {"归档"}
+                </Button>
+              ) : (
+                <Button size="xs" variant="ghost" onClick={onUnsettle}>
+                  <RotateCcwIcon className="size-3.5" />
+                  {"恢复"}
+                </Button>
+              )}
+              <Button
+                size="icon-xs"
+                variant={item.thread.pinnedAt ? "secondary" : "ghost"}
+                aria-label={item.thread.pinnedAt ? "取消置顶" : "置顶"}
+                onClick={onTogglePin}
+              >
+                <PinIcon className="size-3.5" />
+              </Button>
+              <Button size="xs" variant="outline" onClick={onOpenFull}>
+                <ArrowUpRightIcon className="size-3.5" />
+                {"进主窗口"}
+              </Button>
+              <span className="mx-1 h-4 w-px bg-border/60" />
               {onPrev ? (
                 <Button size="icon-xs" variant="ghost" aria-label="上一条 (Alt+←)" onClick={onPrev}>
                   <ChevronLeftIcon className="size-4" />
@@ -502,87 +716,11 @@ export function KanbanPreviewDrawer({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {isEditingTitle ? (
-              <input
-                autoFocus
-                dir="auto"
-                aria-label="编辑对话名称"
-                defaultValue={item.thread.title}
-                onFocus={(e) => e.currentTarget.select()}
-                onBlur={(e) => commitTitleEdit(e.currentTarget.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    commitTitleEdit(e.currentTarget.value);
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cancelTitleEdit();
-                  }
-                }}
-                className="min-w-0 flex-1 rounded-md border border-primary/60 bg-background px-2 py-0.5 text-base font-semibold tracking-tight text-foreground outline-none ring-1 ring-inset ring-primary/30"
-              />
-            ) : (
-              <div className="group/modal-title flex min-w-0 flex-1 items-center gap-1.5">
-                <h2
-                  onDoubleClick={startTitleEdit}
-                  className="min-w-0 cursor-text select-text truncate text-base font-semibold tracking-tight text-foreground"
-                >
-                  {item.isWorking ? (
-                    <span className="mr-2 inline-block size-2 animate-pulse rounded-full bg-info align-middle" />
-                  ) : null}
-                  {item.thread.title || "(无标题)"}
-                </h2>
-                <button
-                  type="button"
-                  aria-label="重命名对话"
-                  onClick={startTitleEdit}
-                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/45 transition-all hover:bg-muted hover:text-foreground group-hover/modal-title:text-muted-foreground"
-                >
-                  <PencilIcon className="size-3.5" />
-                </button>
-              </div>
-            )}
-
-            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              {item.column !== "archived" ? (
-                <>
-                  <Button size="xs" variant="outline" onClick={onSettle}>
-                    <CheckIcon className="size-3.5" />
-                    {"验收归档"}
-                  </Button>
-                  <Button size="xs" variant="ghost" onClick={onSnooze48h}>
-                    <ClockIcon className="size-3.5" />
-                    {"暂缓 2天"}
-                  </Button>
-                </>
-              ) : (
-                <Button size="xs" variant="outline" onClick={onUnsettle}>
-                  <RotateCcwIcon className="size-3.5" />
-                  {"恢复待验收"}
-                </Button>
-              )}
-              <Button
-                size="icon-xs"
-                variant={item.thread.pinnedAt ? "secondary" : "ghost"}
-                aria-label={item.thread.pinnedAt ? "取消置顶" : "置顶"}
-                onClick={onTogglePin}
-              >
-                <PinIcon className="size-3.5" />
-              </Button>
-              <Button size="xs" onClick={onOpenFull}>
-                <ArrowUpRightIcon className="size-3.5" />
-                {"进主窗口"}
-              </Button>
-            </div>
-          </div>
-
           {item.thread.goal?.objective ||
           item.needsInput ||
           item.isError ||
           item.thread.pullRequests.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-2xs">
+            <div className="flex flex-wrap items-center gap-1.5 text-2xs">
               {item.needsInput ? (
                 <span className="inline-flex items-center gap-1 rounded-md bg-warning/12 px-2 py-0.5 font-medium text-warning">
                   <AlertTriangleIcon className="size-3" />
@@ -596,14 +734,14 @@ export function KanbanPreviewDrawer({
                 </span>
               ) : null}
               {item.thread.goal?.objective ? (
-                <span className="rounded-md bg-muted/60 px-2 py-0.5 text-muted-foreground">
+                <span className="rounded-md bg-muted/55 px-2 py-0.5 text-muted-foreground">
                   {`目标：${item.thread.goal.objective}`}
                 </span>
               ) : null}
               {item.thread.pullRequests.map((pr) => (
                 <span
                   key={`${pr.repository}:${pr.number}`}
-                  className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-2 py-0.5 text-foreground"
+                  className="inline-flex items-center gap-1 rounded-md bg-muted/55 px-2 py-0.5 text-foreground"
                 >
                   <PullRequestGlyph.pullRequest className="size-3 text-warning" />
                   <span className="font-mono">{`#${pr.number}`}</span>
@@ -643,6 +781,11 @@ export function KanbanPreviewDrawer({
                   workspaceRoot={item.workspaceRoot}
                   projection={projection}
                   turnItemSource={turnItemSource}
+                  optimisticMessages={optimisticMessages}
+                  scrollTrigger={scrollTrigger}
+                  historyControls={threadHistoryControls}
+                  respondingRequestIds={respondingRequestIds}
+                  onRespondToApproval={handleRespondToApproval}
                   onFileOpen={(attachment) => {
                     useRightPanelStore.getState().openAttachment(threadRef, attachment);
                   }}
@@ -655,174 +798,180 @@ export function KanbanPreviewDrawer({
             </div>
 
             {/* Unified Native-Style Reply Composer */}
-        <div
-          onDragOver={(e) => {
-            if (!e.dataTransfer.types.includes("Files")) return;
-            e.preventDefault();
-            e.dataTransfer.dropEffect = "copy";
-            setDragOverReply(true);
-          }}
-          onDragLeave={(e) => {
-            if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
-            setDragOverReply(false);
-          }}
-          onDrop={(e) => {
-            const files = extractDropFiles(e.dataTransfer);
-            if (files.length === 0) return;
-            e.preventDefault();
-            e.stopPropagation();
-            setDragOverReply(false);
-            void addReplyFiles(files);
-          }}
-          className="shrink-0 border-t border-border/55 bg-card px-6 py-3.5"
-        >
-          {queuedRuns.length > 0 ? (
-            <div className="mb-2.5 flex flex-col gap-1.5 rounded-xl border border-border/65 bg-muted/25 px-3 py-2">
-              <div className="flex items-center justify-between text-2xs font-medium text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-info" />
-                  {`排队待发 · ${queuedRuns.length} 条`}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1">
-                {queuedRuns.map((entry) => {
-                  const canPromote =
-                    queueWorkflow?.canSendNow === true ||
-                    (queueWorkflow?.canPromoteToSteer === true &&
-                      !entry.stopBlocksPromotion &&
-                      (!entry.startsOwnTurn || queueWorkflow.promoteSkipsCompaction === true));
-                  return (
-                    <div
-                      key={entry.run.id}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-background/80 px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="min-w-0 flex-1 truncate text-foreground">
-                        {entry.text ||
-                          (entry.attachments.length > 0
-                            ? `[${entry.attachments.length} 个附件]`
-                            : "(待发消息)")}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {canPromote ? (
-                          <button
-                            type="button"
-                            aria-label="立刻插队发送"
-                            onClick={() => void handlePromoteQueued(entry.run.id)}
-                            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
-                          >
-                            <ArrowUpIcon className="size-3" />
-                            {"立刻发"}
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          aria-label="取消排队消息"
-                          onClick={() => void handleCancelQueued(entry.run.id)}
-                          className="rounded-md p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+            <div
+              onDragOver={(e) => {
+                if (!e.dataTransfer.types.includes("Files")) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "copy";
+                setDragOverReply(true);
+              }}
+              onDragLeave={(e) => {
+                if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
+                setDragOverReply(false);
+              }}
+              onDrop={(e) => {
+                const files = extractDropFiles(e.dataTransfer);
+                if (files.length === 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setDragOverReply(false);
+                void addReplyFiles(files);
+              }}
+              className="shrink-0 border-t border-border/55 bg-card px-6 py-3.5"
+            >
+              {queuedRuns.length > 0 ? (
+                <div className="mb-2.5 flex flex-col gap-1.5 rounded-xl border border-border/65 bg-muted/25 px-3 py-2">
+                  <div className="flex items-center justify-between text-2xs font-medium text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="size-1.5 rounded-full bg-info" />
+                      {`排队待发 · ${queuedRuns.length} 条`}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {queuedRuns.map((entry) => {
+                      const canPromote =
+                        queueWorkflow?.canSendNow === true ||
+                        (queueWorkflow?.canPromoteToSteer === true &&
+                          !entry.stopBlocksPromotion &&
+                          (!entry.startsOwnTurn || queueWorkflow.promoteSkipsCompaction === true));
+                      return (
+                        <div
+                          key={entry.run.id}
+                          className="flex items-center justify-between gap-2 rounded-lg bg-background/80 px-2.5 py-1.5 text-xs"
                         >
-                          <XIcon className="size-3" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
+                          <span className="min-w-0 flex-1 truncate text-foreground">
+                            {entry.text ||
+                              (entry.attachments.length > 0
+                                ? `[${entry.attachments.length} 个附件]`
+                                : "(待发消息)")}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {canPromote ? (
+                              <button
+                                type="button"
+                                aria-label="立刻插队发送"
+                                onClick={() => void handlePromoteQueued(entry.run.id)}
+                                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
+                              >
+                                <ArrowUpIcon className="size-3" />
+                                {"立刻发"}
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              aria-label="取消排队消息"
+                              onClick={() => void handleCancelQueued(entry.run.id)}
+                              className="rounded-md p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                            >
+                              <XIcon className="size-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              <div
+                className={cn(
+                  "flex flex-col gap-2.5 rounded-xl border bg-background px-3.5 py-2.5 transition-all focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/15",
+                  dragOverReply
+                    ? "border-primary bg-primary/5 ring-2 ring-inset ring-primary/30"
+                    : "border-border/75",
+                )}
+              >
+                {replyAttachments.length > 0 ? (
+                  <KanbanAttachmentTray
+                    attachments={replyAttachments}
+                    onRemove={removeReplyAttachment}
+                  />
+                ) : null}
+
+                <textarea
+                  ref={textareaRef}
+                  rows={2}
+                  value={replyText}
+                  onChange={(e) => {
+                    const el = e.currentTarget;
+                    setReplyText(el.value);
+                    el.style.height = "auto";
+                    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+                  }}
+                  onPaste={(e) => {
+                    const files = extractClipboardFiles(e.clipboardData);
+                    if (files.length > 0) {
+                      e.preventDefault();
+                      void addReplyFiles(files);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void handleSendReply("auto");
+                    }
+                  }}
+                  placeholder={
+                    item.isWorking
+                      ? "思考中也可连续输入追问，回车即发…"
+                      : "输入回复，可粘贴图片或文件…"
+                  }
+                  className="min-h-10 max-h-40 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
+                />
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <KanbanAttachButton
+                      label=""
+                      onFilesSelected={(files) => void addReplyFiles(files)}
+                    />
+                    <KanbanModelPicker
+                      environmentId={environmentId}
+                      value={selectedModel}
+                      onChange={setSelectedModel}
+                      placement="top"
+                      compact
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    {item.isWorking ? (
+                      <Button size="xs" variant="outline" onClick={() => void handleStopRun()}>
+                        <SquareIcon className="size-3" />
+                        {"停止"}
+                      </Button>
+                    ) : null}
+                    {item.isWorking ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!replyText.trim() && replyAttachments.length === 0}
+                        onClick={() => void handleSendReply("queue")}
+                      >
+                        {"排队"}
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="xs"
+                      disabled={!replyText.trim() && replyAttachments.length === 0}
+                      onClick={() => void handleSendReply("auto")}
+                    >
+                      <SendHorizontalIcon className="size-3.5" />
+                      {uploadingCount > 0 ? "上传中" : "发送"}
+                    </Button>
+                  </div>
+                </div>
               </div>
             </div>
-          ) : null}
-
-          <div
-            className={cn(
-              "flex flex-col gap-2.5 rounded-xl border bg-background px-3.5 py-2.5 transition-all focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/15",
-              dragOverReply
-                ? "border-primary bg-primary/5 ring-2 ring-inset ring-primary/30"
-                : "border-border/75",
-            )}
-          >
-            {replyAttachments.length > 0 ? (
-              <KanbanAttachmentTray
-                attachments={replyAttachments}
-                onRemove={removeReplyAttachment}
-              />
-            ) : null}
-
-            <textarea
-              rows={2}
-              value={replyText}
-              onChange={(e) => setReplyText(e.currentTarget.value)}
-              onPaste={(e) => {
-                const files = extractClipboardFiles(e.clipboardData);
-                if (files.length > 0) {
-                  e.preventDefault();
-                  void addReplyFiles(files);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void handleSendReply("auto");
-                }
-              }}
-              placeholder={
-                item.isWorking
-                  ? "思考中也可继续输入，回车即追问或排队…"
-                  : "输入回复，可粘贴图片或文件…"
-              }
-              className="min-h-10 max-h-32 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <KanbanAttachButton
-                  disabled={sending}
-                  label=""
-                  onFilesSelected={(files) => void addReplyFiles(files)}
-                />
-                <KanbanModelPicker
-                  environmentId={environmentId}
-                  value={selectedModel}
-                  onChange={setSelectedModel}
-                  placement="top"
-                  compact
-                  disabled={sending}
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {item.isWorking ? (
-                  <Button size="xs" variant="outline" onClick={() => void handleStopRun()}>
-                    <SquareIcon className="size-3" />
-                    {"停止"}
-                  </Button>
-                ) : null}
-                {item.isWorking ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={(!replyText.trim() && replyAttachments.length === 0) || sending}
-                    onClick={() => void handleSendReply("queue")}
-                  >
-                    {"排队"}
-                  </Button>
-                ) : null}
-                <Button
-                  size="xs"
-                  disabled={(!replyText.trim() && replyAttachments.length === 0) || sending}
-                  onClick={() => void handleSendReply("auto")}
-                >
-                  <SendHorizontalIcon className="size-3.5" />
-                  {sending ? (replyAttachments.length > 0 ? "上传中" : "发送中") : "发送"}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </div>
           </div>
 
           {showFileSplitPane && activeFileSurface ? (
             <div className="flex min-h-0 w-[48%] min-w-96 flex-col border-l border-border/60 bg-background">
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/55 bg-card px-3.5 py-2">
                 <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                  {activeFileSurface.attachment?.name ?? activeFileSurface.relativePath ?? "文件预览"}
+                  {activeFileSurface.attachment?.name ??
+                    activeFileSurface.relativePath ??
+                    "文件预览"}
                 </span>
                 <Button
                   size="icon-xs"

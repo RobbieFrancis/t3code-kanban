@@ -26,7 +26,6 @@ import {
   BellOffIcon,
   CheckIcon,
   CircleCheckIcon,
-  ClockIcon,
   FolderKanbanIcon,
   GitBranchIcon,
   KanbanSquareIcon,
@@ -85,7 +84,6 @@ import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
 import {
   COLLECTION_COLORS,
   createKanbanId,
-  isoHoursFromNow,
   loadKanbanCollections,
   loadKanbanPrefs,
   loadKanbanTodos,
@@ -505,13 +503,6 @@ export function KanbanPage() {
     }
   };
 
-  const handleSnooze48h = (item: EnrichedThread) => {
-    void threadActions.snoozeThread(
-      scopeThreadRef(item.thread.environmentId, item.thread.id),
-      isoHoursFromNow(48),
-    );
-  };
-
   const handleTogglePin = (item: EnrichedThread) => {
     const ref = scopeThreadRef(item.thread.environmentId, item.thread.id);
     if (item.thread.pinnedAt !== null) {
@@ -535,24 +526,19 @@ export function KanbanPage() {
     });
   };
 
-  const handleBatchSelected = async (mode: "settle" | "snooze") => {
+  const handleBatchSelected = async () => {
     const targets = filteredThreads.filter((t) => selectedKeys.has(t.key));
     if (targets.length === 0) return;
-    const until = isoHoursFromNow(48);
     await Promise.all(
       targets.map(async (item) => {
         const ref = scopeThreadRef(item.thread.environmentId, item.thread.id);
-        if (mode === "settle") {
-          await threadActions.settleThread(ref);
-        } else {
-          await threadActions.snoozeThread(ref, until);
-        }
+        await threadActions.settleThread(ref);
       }),
     );
     setSelectedKeys(new Set());
     toastManager.add({
       type: "success",
-      title: `已批量${mode === "settle" ? "归档" : "暂缓 2 天"} ${targets.length} 条线程`,
+      title: `已批量归档 ${targets.length} 条线程`,
     });
   };
 
@@ -1049,25 +1035,15 @@ export function KanbanPage() {
             {"进入"}
           </button>
           {item.column !== "archived" ? (
-            <>
-              <button
-                type="button"
-                aria-label="验收归档"
-                onClick={() => handleSettle(item)}
-                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-success hover:bg-muted"
-              >
-                <CheckIcon className="size-3" />
-                {"归档"}
-              </button>
-              <button
-                type="button"
-                aria-label="暂缓 2 天"
-                onClick={() => handleSnooze48h(item)}
-                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <ClockIcon className="size-3" />
-              </button>
-            </>
+            <button
+              type="button"
+              aria-label="验收归档"
+              onClick={() => handleSettle(item)}
+              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-success hover:bg-muted"
+            >
+              <CheckIcon className="size-3" />
+              {"归档"}
+            </button>
           ) : (
             <button
               type="button"
@@ -1179,12 +1155,15 @@ export function KanbanPage() {
           </div>
         )}
 
-        {item.thread.goal?.objective || item.thread.branch ? (
+        {item.thread.goal?.objective ||
+        (item.thread.branch && item.thread.branch !== "main" && item.thread.branch !== "master") ? (
           <div className="mt-1 flex items-center gap-2 truncate text-2xs text-muted-foreground/85">
             {item.thread.goal?.objective ? (
               <span className="truncate">{item.thread.goal.objective}</span>
             ) : null}
-            {item.thread.branch ? (
+            {item.thread.branch &&
+            item.thread.branch !== "main" &&
+            item.thread.branch !== "master" ? (
               <span className="inline-flex shrink-0 items-center gap-0.5 font-mono text-2xs opacity-80">
                 <GitBranchIcon className="size-2.5" />
                 {item.thread.branch}
@@ -1967,16 +1946,8 @@ export function KanbanPage() {
                   </Button>
                   <Button
                     size="xs"
-                    variant="outline"
                     disabled={selectedKeys.size === 0}
-                    onClick={() => void handleBatchSelected("snooze")}
-                  >
-                    {"批量暂缓 2天"}
-                  </Button>
-                  <Button
-                    size="xs"
-                    disabled={selectedKeys.size === 0}
-                    onClick={() => void handleBatchSelected("settle")}
+                    onClick={() => void handleBatchSelected()}
                   >
                     {"批量归档"}
                   </Button>
@@ -2111,7 +2082,6 @@ export function KanbanPage() {
             }}
             {...(previewIndex >= 0 && orderedVisibleThreads.length > 1
               ? {
-                  positionLabel: `${previewIndex + 1} / ${orderedVisibleThreads.length}`,
                   onPrev: () => stepPreview(-1),
                   onNext: () => stepPreview(1),
                 }
@@ -2120,7 +2090,6 @@ export function KanbanPage() {
             onOpenFull={() => openThread(previewItem.thread)}
             onSettle={() => handleSettle(previewItem)}
             onUnsettle={() => handleUnsettle(previewItem)}
-            onSnooze48h={() => handleSnooze48h(previewItem)}
             onTogglePin={() => handleTogglePin(previewItem)}
             onRename={(nextTitle) => handleRenameThread(previewItem, nextTitle)}
           />
