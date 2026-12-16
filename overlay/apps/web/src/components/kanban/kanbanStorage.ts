@@ -39,6 +39,7 @@ export interface KanbanPrefs {
   readonly notifyOnReview: boolean;
   readonly showTodoColumn: boolean;
   readonly todoCategory: TodoColumnFilter;
+  readonly focusMode?: boolean;
 }
 
 const TODOS_KEY = "t3code:kanban:todos:v1";
@@ -55,6 +56,7 @@ export const DEFAULT_PREFS: KanbanPrefs = {
   notifyOnReview: true,
   showTodoColumn: true,
   todoCategory: "all",
+  focusMode: false,
 };
 
 export const COLLECTION_COLORS = [

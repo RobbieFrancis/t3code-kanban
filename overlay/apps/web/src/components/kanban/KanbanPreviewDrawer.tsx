@@ -29,6 +29,7 @@ import type {
   ProviderApprovalDecision,
   ProviderInteractionMode,
   RunId,
+  RuntimeMode,
   RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -39,6 +40,8 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  EyeIcon,
+  FileDiffIcon,
   ListChecksIcon,
   Loader2Icon,
   PencilIcon,
@@ -46,6 +49,8 @@ import {
   PlayIcon,
   RotateCcwIcon,
   SendHorizontalIcon,
+  ShieldCheckIcon,
+  ShieldIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
@@ -92,15 +97,32 @@ import {
   KanbanAttachButton,
   KanbanAttachmentTray,
   type KanbanStagedAttachment,
+  clearModalAttachmentDraft,
   extractClipboardFiles,
   extractDropFiles,
+  getModalAttachmentDraft,
   revokeKanbanAttachments,
+  setModalAttachmentDraft,
   stageKanbanFiles,
   uploadKanbanAttachmentsForTurn,
 } from "./kanbanAttachments";
+import { tk, useKanbanLang } from "./kanbanI18n";
 import { KanbanModelPicker } from "./KanbanModelPicker";
+import { KanbanVoiceButton } from "./KanbanVoiceButton";
 
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const DiffPanel = lazy(() => import("../DiffPanel"));
+const SPLIT_WIDTH_STORAGE_KEY = "t3.kanban.split-width.v1";
+
+function loadSplitWidthPct(): number {
+  try {
+    const raw = Number(localStorage.getItem(SPLIT_WIDTH_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= 35 && raw <= 68) return raw;
+  } catch {
+    // ignore
+  }
+  return 48;
+}
 
 export interface PreviewThreadItem {
   readonly key: string;
@@ -122,12 +144,14 @@ export interface PreviewThreadItem {
 
 interface KanbanPreviewDrawerProps {
   readonly item: PreviewThreadItem;
+  readonly remainingConfirmCount?: number;
   readonly onPrev?: () => void;
   readonly onNext?: () => void;
   readonly onClose: () => void;
   readonly onOpenFull: () => void;
   readonly onSettle: () => void;
   readonly onSettleAndNext?: () => void;
+  readonly onMarkViewedAndNext?: () => void;
   readonly onUnsettle: () => void;
   readonly onTogglePin: () => void;
   readonly onRename: (nextTitle: string) => Promise<boolean>;
@@ -308,16 +332,19 @@ function KanbanNativeTimeline({
 
 export function KanbanPreviewDrawer({
   item,
+  remainingConfirmCount = 0,
   onPrev,
   onNext,
   onClose,
   onOpenFull,
   onSettle,
   onSettleAndNext,
+  onMarkViewedAndNext,
   onUnsettle,
   onTogglePin,
   onRename,
 }: KanbanPreviewDrawerProps) {
+  const lang = useKanbanLang();
   const { environmentId, id: threadId } = item.thread;
   const threadRef = scopeThreadRef(environmentId, threadId);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
@@ -330,6 +357,9 @@ export function KanbanPreviewDrawer({
   const promoteQueuedRun = useOrchestrationCommand(threadEnvironment.promoteQueuedRun);
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue);
   const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
+    reportFailure: false,
+  });
+  const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
   const respondToThreadApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
@@ -354,9 +384,13 @@ export function KanbanPreviewDrawer({
   const [dismissedPanelRev, setDismissedPanelRev] = useState(
     () => useRightPanelStore.getState().userActionRevisionByThreadKey[item.key] ?? 0,
   );
+  const [showDiffSplitPane, setShowDiffSplitPane] = useState(false);
+  const [splitWidthPct, setSplitWidthPct] = useState<number>(loadSplitWidthPct);
+  const splitBodyRef = useRef<HTMLDivElement | null>(null);
   const activeFileSurface =
     activeRightSurface && activeRightSurface.kind === "file" ? activeRightSurface : null;
   const showFileSplitPane = activeFileSurface !== null && rightPanelRevision > dismissedPanelRev;
+  const showAnySplitPane = showFileSplitPane || showDiffSplitPane;
 
   const [replyText, setReplyTextState] = useState(
     () => useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt ?? "",
@@ -368,17 +402,24 @@ export function KanbanPreviewDrawer({
       return resolved;
     });
   };
-  const [replyAttachments, setReplyAttachments] = useState<readonly KanbanStagedAttachment[]>([]);
+  const [replyAttachments, setReplyAttachments] = useState<readonly KanbanStagedAttachment[]>(() =>
+    getModalAttachmentDraft(item.key),
+  );
   const [selectedModel, setSelectedModel] = useState<ModelSelection | null>(
     () => item.thread.modelSelection ?? null,
   );
   const [interactionMode, setInteractionMode] = useState<ProviderInteractionMode>(
     () => item.thread.interactionMode ?? DEFAULT_INTERACTION_MODE,
   );
+  const [runtimeMode, setRuntimeMode] = useState<RuntimeMode>(
+    () => item.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+  );
   const [dragOverReply, setDragOverReply] = useState(false);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [implementingPlan, setImplementingPlan] = useState(false);
   const [optimisticMessages, setOptimisticMessages] = useState<readonly ChatMessage[]>([]);
+  const [localSentPrompts, setLocalSentPrompts] = useState<readonly string[]>([]);
+  const [historyCursor, setHistoryCursor] = useState<number | null>(null);
   const [scrollTrigger, setScrollTrigger] = useState(0);
   const [respondingRequestIds, setRespondingRequestIds] = useState<readonly RuntimeRequestId[]>([]);
   const [respondingUserInputIds, setRespondingUserInputIds] = useState<RuntimeRequestId[]>([]);
@@ -388,21 +429,16 @@ export function KanbanPreviewDrawer({
   const [userInputIndexByReq, setUserInputIndexByReq] = useState<Record<string, number>>({});
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const renameHandledRef = useRef(false);
-  const attachmentsRef = useRef<readonly KanbanStagedAttachment[]>([]);
+  const attachmentsRef = useRef<readonly KanbanStagedAttachment[]>(
+    getModalAttachmentDraft(item.key),
+  );
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [turnItemSource] = useState<TurnItemSource>(() => ({
     detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
   }));
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes staged blob previews on modal unmount
-  useEffect(() => {
-    return () => {
-      revokeKanbanAttachments(attachmentsRef.current);
-    };
-  }, []);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape and Alt+Arrow modal shortcuts on window while mounted
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape, Alt+Arrow, Cmd+Shift+A, and Cmd+Shift+D modal shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isEditingTitle || event.defaultPrevented) return;
@@ -412,6 +448,8 @@ export function KanbanPreviewDrawer({
       if (event.key === "Escape") {
         if (showFileSplitPane) {
           setDismissedPanelRev(rightPanelRevision);
+        } else if (showDiffSplitPane) {
+          setShowDiffSplitPane(false);
         } else {
           onClose();
         }
@@ -429,6 +467,14 @@ export function KanbanPreviewDrawer({
       ) {
         event.preventDefault();
         (onSettleAndNext ?? onSettle)();
+      } else if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "d" &&
+        onMarkViewedAndNext
+      ) {
+        event.preventDefault();
+        onMarkViewedAndNext();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -436,6 +482,7 @@ export function KanbanPreviewDrawer({
   }, [
     isEditingTitle,
     showFileSplitPane,
+    showDiffSplitPane,
     rightPanelRevision,
     item.column,
     onClose,
@@ -443,6 +490,7 @@ export function KanbanPreviewDrawer({
     onNext,
     onSettle,
     onSettleAndNext,
+    onMarkViewedAndNext,
   ]);
 
   const startTitleEdit = () => {
@@ -472,6 +520,7 @@ export function KanbanPreviewDrawer({
       setReplyAttachments((prev) => {
         const next = [...prev, ...added];
         attachmentsRef.current = next;
+        setModalAttachmentDraft(item.key, next);
         return next;
       });
     }
@@ -483,6 +532,7 @@ export function KanbanPreviewDrawer({
       if (target) revokeKanbanAttachments([target]);
       const next = prev.filter((a) => a.id !== id);
       attachmentsRef.current = next;
+      setModalAttachmentDraft(item.key, next);
       return next;
     });
   };
@@ -564,8 +614,13 @@ export function KanbanPreviewDrawer({
     const nowIso = new Date().toISOString();
 
     setReplyText("");
+    setHistoryCursor(null);
+    if (text) {
+      setLocalSentPrompts((prev) => (prev[prev.length - 1] === text ? prev : [...prev, text]));
+    }
     attachmentsRef.current = [];
     setReplyAttachments([]);
+    clearModalAttachmentDraft(item.key);
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto";
       textareaRef.current.focus();
@@ -604,7 +659,7 @@ export function KanbanPreviewDrawer({
             attachments: uploadedAttachments,
           },
           ...(selectedModel ? { modelSelection: selectedModel } : {}),
-          runtimeMode: item.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
+          runtimeMode,
           interactionMode,
           dispatchMode: mode,
         },
@@ -616,6 +671,7 @@ export function KanbanPreviewDrawer({
           setReplyAttachments((curr) => {
             const next = [...staged, ...curr];
             attachmentsRef.current = next;
+            setModalAttachmentDraft(item.key, next);
             return next;
           });
         }
@@ -671,6 +727,72 @@ export function KanbanPreviewDrawer({
 
   const handleStopRun = async () => {
     await interruptThreadTurn({ environmentId, input: { threadId } });
+  };
+
+  const handleToggleRuntimeMode = async () => {
+    const nextMode: RuntimeMode =
+      runtimeMode === "approval-required" ? "full-access" : "approval-required";
+    setRuntimeMode(nextMode);
+    await setThreadRuntimeMode({
+      environmentId,
+      input: {
+        threadId,
+        runtimeMode: nextMode,
+        createdAt: new Date().toISOString(),
+      },
+    });
+  };
+
+  const latestCheckpointFileCount = (() => {
+    const checkpoints = projection?.checkpoints;
+    if (!checkpoints || checkpoints.length === 0) return 0;
+    const latest = checkpoints[checkpoints.length - 1];
+    return latest?.files.length ?? 0;
+  })();
+
+  const userPromptHistory = (() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const msg of projection?.messages ?? []) {
+      if (msg.role !== "user") continue;
+      const trimmed = msg.text.trim();
+      if (!trimmed || trimmed.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX)) continue;
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        list.push(trimmed);
+      }
+    }
+    for (const sent of localSentPrompts) {
+      if (!seen.has(sent)) {
+        seen.add(sent);
+        list.push(sent);
+      }
+    }
+    return list;
+  })();
+
+  const startSplitResize = (startEvent: React.PointerEvent<HTMLDivElement>) => {
+    const container = splitBodyRef.current;
+    if (!container) return;
+    startEvent.preventDefault();
+    const rect = container.getBoundingClientRect();
+    const onMove = (moveEvent: PointerEvent) => {
+      if (rect.width <= 0) return;
+      const rightPx = rect.right - moveEvent.clientX;
+      const nextPct = Math.round(Math.min(68, Math.max(35, (rightPx / rect.width) * 100)));
+      setSplitWidthPct(nextPct);
+      try {
+        localStorage.setItem(SPLIT_WIDTH_STORAGE_KEY, String(nextPct));
+      } catch {
+        // ignore
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
   };
 
   const handleToggleInteractionMode = async () => {
@@ -860,7 +982,7 @@ export function KanbanPreviewDrawer({
         onClick={(e) => e.stopPropagation()}
         className={cn(
           "flex h-[90dvh] w-full flex-col overflow-hidden rounded-2xl border border-border/65 bg-card shadow-2xl ring-1 ring-border/25 transition-[max-width] duration-200",
-          showFileSplitPane ? "max-w-[94vw]" : "max-w-5xl",
+          showAnySplitPane ? "max-w-[94vw]" : "max-w-5xl",
         )}
       >
         {/* Minimal Single-Row Header */}
@@ -915,41 +1037,101 @@ export function KanbanPreviewDrawer({
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
+              {remainingConfirmCount > 0 ? (
+                <span className="mr-1 hidden rounded-md bg-success/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-success md:inline-block">
+                  {tk(
+                    lang,
+                    `待确认 ${remainingConfirmCount}`,
+                    `${remainingConfirmCount} to review`,
+                  )}
+                </span>
+              ) : null}
+              {item.workspaceRoot ? (
+                <Button
+                  size="xs"
+                  variant={showDiffSplitPane && !showFileSplitPane ? "secondary" : "ghost"}
+                  aria-label={tk(lang, "查看代码改动 Diff", "Toggle Git Diff pane")}
+                  onClick={() => {
+                    if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                    setShowDiffSplitPane((v) => !v);
+                  }}
+                >
+                  <FileDiffIcon className="size-3.5" />
+                  {latestCheckpointFileCount > 0 ? `Diff (${latestCheckpointFileCount})` : "Diff"}
+                </Button>
+              ) : null}
+              {item.column === "confirm" && onMarkViewedAndNext ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={tk(
+                    lang,
+                    "标为已看并跳下一条 (⌘⇧D)",
+                    "Mark viewed & next (Cmd+Shift+D)",
+                  )}
+                  onClick={onMarkViewedAndNext}
+                >
+                  <EyeIcon className="size-3.5" />
+                  {tk(lang, "已看下一条", "Viewed")}
+                </Button>
+              ) : null}
               {item.column !== "archived" ? (
-                <Button size="xs" variant="ghost" onClick={onSettle}>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={tk(lang, "验收归档 (⌘⇧A)", "Archive (Cmd+Shift+A)")}
+                  onClick={onSettle}
+                >
                   <CheckIcon className="size-3.5" />
-                  {"归档"}
+                  {tk(lang, "归档", "Archive")}
                 </Button>
               ) : (
                 <Button size="xs" variant="ghost" onClick={onUnsettle}>
                   <RotateCcwIcon className="size-3.5" />
-                  {"恢复"}
+                  {tk(lang, "恢复", "Restore")}
                 </Button>
               )}
               <Button
                 size="icon-xs"
                 variant={item.thread.pinnedAt ? "secondary" : "ghost"}
-                aria-label={item.thread.pinnedAt ? "取消置顶" : "置顶"}
+                aria-label={
+                  item.thread.pinnedAt ? tk(lang, "取消置顶", "Unpin") : tk(lang, "置顶", "Pin")
+                }
                 onClick={onTogglePin}
               >
                 <PinIcon className="size-3.5" />
               </Button>
               <Button size="xs" variant="outline" onClick={onOpenFull}>
                 <ArrowUpRightIcon className="size-3.5" />
-                {"进主窗口"}
+                {tk(lang, "进主窗口", "Full view")}
               </Button>
               <span className="mx-1 h-4 w-px bg-border/60" />
               {onPrev ? (
-                <Button size="icon-xs" variant="ghost" aria-label="上一条 (Alt+←)" onClick={onPrev}>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={tk(lang, "上一条 (Alt+←)", "Previous (Alt+←)")}
+                  onClick={onPrev}
+                >
                   <ChevronLeftIcon className="size-4" />
                 </Button>
               ) : null}
               {onNext ? (
-                <Button size="icon-xs" variant="ghost" aria-label="下一条 (Alt+→)" onClick={onNext}>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={tk(lang, "下一条 (Alt+→)", "Next (Alt+→)")}
+                  onClick={onNext}
+                >
                   <ChevronRightIcon className="size-4" />
                 </Button>
               ) : null}
-              <Button size="icon-xs" variant="ghost" aria-label="关闭浮层 (Esc)" onClick={onClose}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={tk(lang, "关闭浮层 (Esc)", "Close modal (Esc)")}
+                onClick={onClose}
+              >
                 <XIcon className="size-4" />
               </Button>
             </div>
@@ -994,8 +1176,8 @@ export function KanbanPreviewDrawer({
           ) : null}
         </div>
 
-        {/* Main Body: Native Timeline + Optional Split File/PPT Preview Pane */}
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Main Body: Native Timeline + Resizable Split File/PPT/Diff Pane */}
+        <div ref={splitBodyRef} className="flex min-h-0 flex-1 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {/* Native T3 Chat Timeline */}
             <div
@@ -1219,14 +1401,63 @@ export function KanbanPreviewDrawer({
                       } else {
                         void handleSendReply("auto");
                       }
+                    } else if (
+                      e.key === "ArrowUp" &&
+                      !e.shiftKey &&
+                      !e.altKey &&
+                      !e.metaKey &&
+                      userPromptHistory.length > 0 &&
+                      (replyText.length === 0 || historyCursor !== null)
+                    ) {
+                      e.preventDefault();
+                      const nextIdx =
+                        historyCursor === null
+                          ? userPromptHistory.length - 1
+                          : Math.max(0, historyCursor - 1);
+                      const recalled = userPromptHistory[nextIdx];
+                      if (recalled !== undefined) {
+                        setHistoryCursor(nextIdx);
+                        setReplyText(recalled);
+                      }
+                    } else if (
+                      e.key === "ArrowDown" &&
+                      historyCursor !== null &&
+                      !e.shiftKey &&
+                      !e.altKey &&
+                      !e.metaKey
+                    ) {
+                      e.preventDefault();
+                      const nextIdx = historyCursor + 1;
+                      if (nextIdx >= userPromptHistory.length) {
+                        setHistoryCursor(null);
+                        setReplyText("");
+                      } else {
+                        const recalled = userPromptHistory[nextIdx];
+                        if (recalled !== undefined) {
+                          setHistoryCursor(nextIdx);
+                          setReplyText(recalled);
+                        }
+                      }
                     }
                   }}
                   placeholder={
                     activeUserInput
-                      ? "也可直接输入自定义回答，回车提交…"
+                      ? tk(
+                          lang,
+                          "也可直接输入自定义回答，回车提交…",
+                          "Type a custom answer and press Enter…",
+                        )
                       : item.isWorking
-                        ? "思考中也可连续输入追问，回车即发…"
-                        : "输入回复，可粘贴图片或文件…"
+                        ? tk(
+                            lang,
+                            "思考中也可连续输入追问，回车即发…",
+                            "Keep typing while thinking, press Enter to send…",
+                          )
+                        : tk(
+                            lang,
+                            "输入回复，可粘贴图片/文件，空框按 ↑ 召回上一句…",
+                            "Reply, paste screenshots/files, or press ↑ to recall…",
+                          )
                   }
                   className="min-h-10 max-h-40 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
                 />
@@ -1236,6 +1467,19 @@ export function KanbanPreviewDrawer({
                     <KanbanAttachButton
                       label=""
                       onFilesSelected={(files) => void addReplyFiles(files)}
+                    />
+                    <KanbanVoiceButton
+                      environmentId={environmentId}
+                      projectId={item.thread.projectId}
+                      projectName={item.projectTitle}
+                      ownerKey={`kanban-modal:${item.key}`}
+                      value={replyText}
+                      textareaRef={textareaRef}
+                      onChange={(nextText) => {
+                        setHistoryCursor(null);
+                        setReplyText(nextText);
+                      }}
+                      label={item.thread.title || item.projectTitle}
                     />
                     <KanbanModelPicker
                       environmentId={environmentId}
@@ -1249,8 +1493,12 @@ export function KanbanPreviewDrawer({
                       onClick={() => void handleToggleInteractionMode()}
                       aria-label={
                         interactionMode === "plan"
-                          ? "当前为 Plan 规划模式，点击切回默认"
-                          : "切换为 Plan 规划模式"
+                          ? tk(
+                              lang,
+                              "当前为 Plan 规划模式，点击切回默认",
+                              "Plan mode active, click for Default",
+                            )
+                          : tk(lang, "切换为 Plan 规划模式", "Switch to Plan mode")
                       }
                       className={cn(
                         "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
@@ -1260,7 +1508,39 @@ export function KanbanPreviewDrawer({
                       )}
                     >
                       <ListChecksIcon className="size-3" />
-                      {interactionMode === "plan" ? "Plan" : "默认"}
+                      {interactionMode === "plan" ? "Plan" : tk(lang, "默认", "Default")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleRuntimeMode()}
+                      aria-label={
+                        runtimeMode === "approval-required"
+                          ? tk(
+                              lang,
+                              "当前为需审批模式，点击切回全权限",
+                              "Supervised mode, click for Full access",
+                            )
+                          : tk(
+                              lang,
+                              "当前为全权限模式，点击切换需审批",
+                              "Full access, click for Supervised mode",
+                            )
+                      }
+                      className={cn(
+                        "inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-2xs font-medium transition-colors",
+                        runtimeMode === "approval-required"
+                          ? "border-warning/40 bg-warning/12 text-warning"
+                          : "border-transparent bg-transparent text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                      )}
+                    >
+                      {runtimeMode === "approval-required" ? (
+                        <ShieldIcon className="size-3" />
+                      ) : (
+                        <ShieldCheckIcon className="size-3" />
+                      )}
+                      {runtimeMode === "approval-required"
+                        ? tk(lang, "需审批", "Ask")
+                        : tk(lang, "全权限", "Full")}
                     </button>
                   </div>
 
@@ -1268,7 +1548,7 @@ export function KanbanPreviewDrawer({
                     {item.isWorking ? (
                       <Button size="xs" variant="outline" onClick={() => void handleStopRun()}>
                         <SquareIcon className="size-3" />
-                        {"停止"}
+                        {tk(lang, "停止", "Stop")}
                       </Button>
                     ) : null}
                     {item.isWorking ? (
@@ -1278,7 +1558,7 @@ export function KanbanPreviewDrawer({
                         disabled={!replyText.trim() && replyAttachments.length === 0}
                         onClick={() => void handleSendReply("queue")}
                       >
-                        {"排队"}
+                        {tk(lang, "排队", "Queue")}
                       </Button>
                     ) : null}
                     <Button
@@ -1287,7 +1567,9 @@ export function KanbanPreviewDrawer({
                       onClick={() => void handleSendReply("auto")}
                     >
                       <SendHorizontalIcon className="size-3.5" />
-                      {uploadingCount > 0 ? "上传中" : "发送"}
+                      {uploadingCount > 0
+                        ? tk(lang, "上传中", "Uploading")
+                        : tk(lang, "发送", "Send")}
                     </Button>
                   </div>
                 </div>
@@ -1295,70 +1577,113 @@ export function KanbanPreviewDrawer({
             </div>
           </div>
 
-          {showFileSplitPane && activeFileSurface ? (
-            <div className="flex min-h-0 w-[48%] min-w-96 flex-col border-l border-border/60 bg-background">
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/55 bg-card px-3.5 py-2">
-                <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                  {activeFileSurface.attachment?.name ??
-                    activeFileSurface.relativePath ??
-                    "文件预览"}
-                </span>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label="关闭文件预览"
-                  onClick={() => setDismissedPanelRev(rightPanelRevision)}
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
-              </div>
-              <div className="min-h-0 flex-1 overflow-hidden">
-                <Suspense
-                  fallback={
-                    <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-                      <Loader2Icon className="size-4 animate-spin" />
-                    </div>
-                  }
-                >
-                  <FilePreviewPanel
-                    key={`${environmentId}:${activeFileSurface.id}`}
-                    environmentId={environmentId}
-                    cwd={item.workspaceRoot ?? ""}
-                    projectName={item.projectTitle}
-                    projectId={item.thread.projectId}
-                    threadRef={threadRef}
-                    composerDraftTarget={threadRef}
-                    keybindings={serverConfig?.keybindings ?? []}
-                    availableEditors={serverConfig?.availableEditors ?? []}
-                    openInShortcutEnabled={false}
-                    relativePath={activeFileSurface.relativePath}
-                    {...(activeFileSurface.attachment
-                      ? { attachment: activeFileSurface.attachment }
-                      : {})}
-                    revealLine={activeFileSurface.revealLine ?? null}
-                    revealRequestId={activeFileSurface.revealRequestId}
-                    onOpenFile={(relPath, tabMode) =>
-                      useRightPanelStore.getState().openFile(threadRef, relPath, undefined, tabMode)
+          {showAnySplitPane ? (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={tk(lang, "拖拽调整右侧预览宽度", "Resize split pane")}
+                onPointerDown={startSplitResize}
+                className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/50"
+              />
+              <div
+                style={{ width: `${splitWidthPct}%` }}
+                className="flex min-h-0 min-w-80 shrink-0 flex-col bg-background"
+              >
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/55 bg-card px-3.5 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                      {showFileSplitPane && activeFileSurface
+                        ? (activeFileSurface.attachment?.name ??
+                          activeFileSurface.relativePath ??
+                          tk(lang, "文件预览", "File preview"))
+                        : tk(lang, "代码改动 (Git Diff)", "Changes (Git Diff)")}
+                    </span>
+                    {showFileSplitPane && item.workspaceRoot ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDismissedPanelRev(rightPanelRevision);
+                          setShowDiffSplitPane(true);
+                        }}
+                        className="rounded-md bg-muted/60 px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        {"Diff"}
+                      </button>
+                    ) : null}
+                  </div>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={tk(lang, "关闭右侧分屏", "Close split pane")}
+                    onClick={() => {
+                      if (showFileSplitPane) setDismissedPanelRev(rightPanelRevision);
+                      setShowDiffSplitPane(false);
+                    }}
+                  >
+                    <XIcon className="size-3.5" />
+                  </Button>
+                </div>
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                        <Loader2Icon className="size-4 animate-spin" />
+                      </div>
                     }
-                    onNavigateFolder={(relPath, folderTrail, keepSource) =>
-                      useRightPanelStore
-                        .getState()
-                        .navigateFolder(
-                          threadRef,
-                          activeFileSurface.id,
-                          relPath,
-                          folderTrail,
-                          keepSource,
-                        )
-                    }
-                    folderTrail={activeFileSurface.folderTrail}
-                    onPendingChange={ignore}
-                    selectedFilePending={false}
-                    workspaceMutationId={null}
-                  />
-                </Suspense>
+                  >
+                    {showFileSplitPane && activeFileSurface ? (
+                      <FilePreviewPanel
+                        key={`${environmentId}:${activeFileSurface.id}`}
+                        environmentId={environmentId}
+                        cwd={item.workspaceRoot ?? ""}
+                        projectName={item.projectTitle}
+                        projectId={item.thread.projectId}
+                        threadRef={threadRef}
+                        composerDraftTarget={threadRef}
+                        keybindings={serverConfig?.keybindings ?? []}
+                        availableEditors={serverConfig?.availableEditors ?? []}
+                        openInShortcutEnabled={false}
+                        relativePath={activeFileSurface.relativePath}
+                        {...(activeFileSurface.attachment
+                          ? { attachment: activeFileSurface.attachment }
+                          : {})}
+                        revealLine={activeFileSurface.revealLine ?? null}
+                        revealRequestId={activeFileSurface.revealRequestId}
+                        onOpenFile={(relPath, tabMode) =>
+                          useRightPanelStore
+                            .getState()
+                            .openFile(threadRef, relPath, undefined, tabMode)
+                        }
+                        onNavigateFolder={(relPath, folderTrail, keepSource) =>
+                          useRightPanelStore
+                            .getState()
+                            .navigateFolder(
+                              threadRef,
+                              activeFileSurface.id,
+                              relPath,
+                              folderTrail,
+                              keepSource,
+                            )
+                        }
+                        folderTrail={activeFileSurface.folderTrail}
+                        onPendingChange={ignore}
+                        selectedFilePending={false}
+                        workspaceMutationId={null}
+                      />
+                    ) : (
+                      <DiffPanel
+                        mode="embedded"
+                        threadRef={threadRef}
+                        composerDraftTarget={threadRef}
+                        workspaceMutationId={null}
+                        visible={showDiffSplitPane}
+                      />
+                    )}
+                  </Suspense>
+                </div>
               </div>
-            </div>
+            </>
           ) : null}
         </div>
       </div>

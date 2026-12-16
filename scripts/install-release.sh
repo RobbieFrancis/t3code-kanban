@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="fingerless-527/t3code-kanban"
-FALLBACK_TAG="v0.1.16-kanban.2"
+FALLBACK_TAG="v0.1.16-kanban.3"
 if [ -n "${1:-}" ]; then
   TAG="$1"
 else

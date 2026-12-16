@@ -5,6 +5,7 @@ import type { RefObject } from "react";
 import {
   BellIcon,
   BellOffIcon,
+  FocusIcon,
   FolderKanbanIcon,
   KanbanSquareIcon,
   ListIcon,
@@ -19,6 +20,7 @@ import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { tk, useKanbanLang } from "./kanbanI18n";
 import type {
   KanbanCollection,
   KanbanPrefs,
@@ -26,6 +28,7 @@ import type {
   KanbanViewMode,
 } from "./kanbanStorage";
 import { collectionStatusLabel, shortenHost } from "./kanbanTypes";
+import { KanbanUpdateBadge } from "./KanbanUpdateBadge";
 
 export interface KanbanHeaderEnvironment {
   readonly environmentId: EnvironmentId;
@@ -80,6 +83,9 @@ export function KanbanHeaderBar({
   onOpenNewTask,
   todoCollapsedCount,
 }: KanbanHeaderBarProps) {
+  const lang = useKanbanLang();
+  const focusMode = prefs.focusMode === true;
+
   return (
     <>
       <WorkspacePageHeader
@@ -90,15 +96,15 @@ export function KanbanHeaderBar({
           <div className="flex min-w-0 items-center gap-2">
             <KanbanSquareIcon className="size-4 shrink-0 text-primary" />
             <span className="truncate text-sm font-semibold tracking-tight text-foreground">
-              {"活动项目看板"}
+              {tk(lang, "活动项目看板", "Project Kanban")}
             </span>
           </div>
           <div className="inline-flex items-center rounded-lg bg-muted/60 p-0.5">
             {(
               [
-                ["board", "看板", KanbanSquareIcon],
-                ["projects", "项目", FolderKanbanIcon],
-                ["list", "列表", ListIcon],
+                ["board", tk(lang, "看板", "Board"), KanbanSquareIcon],
+                ["projects", tk(lang, "项目", "Projects"), FolderKanbanIcon],
+                ["list", tk(lang, "列表", "List"), ListIcon],
               ] as const
             ).map(([mode, label, Icon]) => (
               <button
@@ -120,6 +126,8 @@ export function KanbanHeaderBar({
         </div>
 
         <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
+          <KanbanUpdateBadge />
+
           <div className="relative flex items-center">
             <SearchIcon className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground" />
             <input
@@ -127,8 +135,12 @@ export function KanbanHeaderBar({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.currentTarget.value)}
-              aria-label="搜索线程、项目或待办 (/)"
-              placeholder="搜索线程、项目或待办…"
+              aria-label={tk(
+                lang,
+                "搜索线程、项目或待办 (/)",
+                "Search threads, projects, or todos (/)",
+              )}
+              placeholder={tk(lang, "搜索线程、项目或待办…", "Search threads, projects…")}
               className="h-7.5 w-40 rounded-lg border border-transparent bg-muted/50 pl-8 pr-2.5 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-border focus:bg-card sm:w-52"
             />
           </div>
@@ -136,7 +148,11 @@ export function KanbanHeaderBar({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={prefs.notifyOnReview ? "完成提醒已开启" : "完成提醒已关闭"}
+            aria-label={
+              prefs.notifyOnReview
+                ? tk(lang, "完成提醒已开启", "Completion chime enabled")
+                : tk(lang, "完成提醒已关闭", "Completion chime muted")
+            }
             onClick={() => updatePrefs({ notifyOnReview: !prefs.notifyOnReview })}
           >
             {prefs.notifyOnReview ? (
@@ -146,9 +162,13 @@ export function KanbanHeaderBar({
             )}
           </Button>
 
-          <Button size="xs" aria-label="新建任务 (N)" onClick={onOpenNewTask}>
+          <Button
+            size="xs"
+            aria-label={tk(lang, "新建任务 (N)", "New task (N)")}
+            onClick={onOpenNewTask}
+          >
             <PlusIcon className="size-3.5" />
-            {"新建任务"}
+            {tk(lang, "新建任务", "New task")}
           </Button>
         </div>
       </WorkspacePageHeader>
@@ -158,9 +178,9 @@ export function KanbanHeaderBar({
           <div className="inline-flex rounded-lg bg-muted/55 p-0.5 text-2xs">
             {(
               [
-                ["human", "人工推进"],
-                ["all", "全部"],
-                ["auto", "定时/自动"],
+                ["human", tk(lang, "人工推进", "Manual")],
+                ["all", tk(lang, "全部", "All")],
+                ["auto", tk(lang, "定时/自动", "Auto")],
               ] as const
             ).map(([scope, label]) => (
               <button
@@ -192,7 +212,7 @@ export function KanbanHeaderBar({
                   : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
               )}
             >
-              {"全部机器"}
+              {tk(lang, "全部机器", "All hosts")}
             </button>
             {environments.map((env) => {
               const cnt = envCounts.get(env.environmentId) ?? 0;
@@ -233,7 +253,7 @@ export function KanbanHeaderBar({
             onChange={(e) => updatePrefs({ projectFilter: e.currentTarget.value })}
             className="h-6.5 rounded-md border border-border/70 bg-muted/35 px-2 text-2xs text-foreground outline-none transition-colors hover:bg-muted/60"
           >
-            <option value="ALL">{"全部项目"}</option>
+            <option value="ALL">{tk(lang, "全部项目", "All projects")}</option>
             {activeProjects
               .filter(
                 (p) => prefs.envFilter === "ALL" || p.project.environmentId === prefs.envFilter,
@@ -299,7 +319,7 @@ export function KanbanHeaderBar({
                   if (e.key === "Enter") onCreateCollection();
                   if (e.key === "Escape") setAddingCollection(false);
                 }}
-                placeholder="专题名，如 v2.0"
+                placeholder="专题名，如 业财库"
                 className="h-6.5 w-28 rounded-md border border-ring bg-card px-2 text-2xs outline-none"
               />
               <Button size="xs" onClick={onCreateCollection}>
@@ -327,17 +347,42 @@ export function KanbanHeaderBar({
                 : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
             )}
           >
-            {prefs.hideStale48h ? "仅看 48h 活跃" : "含沉睡"}
+            {prefs.hideStale48h
+              ? tk(lang, "仅看 48h 活跃", "Active 48h")
+              : tk(lang, "含沉睡", "All ages")}
           </button>
 
-          {prefs.view === "board" && !prefs.showTodoColumn ? (
+          {prefs.view === "board" ? (
+            <button
+              type="button"
+              onClick={() => updatePrefs({ focusMode: !focusMode })}
+              aria-label={tk(
+                lang,
+                "焦点模式：仅显示正在处理与待我确认两列",
+                "Focus mode: show only Running and Needs Review columns",
+              )}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs transition-colors",
+                focusMode
+                  ? "bg-primary/12 font-medium text-primary"
+                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+              )}
+            >
+              <FocusIcon className="size-3" />
+              {tk(lang, "焦点", "Focus")}
+            </button>
+          ) : null}
+
+          {prefs.view === "board" && !focusMode && !prefs.showTodoColumn ? (
             <button
               type="button"
               onClick={() => updatePrefs({ showTodoColumn: true })}
               className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-2 py-1 text-2xs font-medium text-foreground transition-colors hover:bg-muted"
             >
               <PanelLeftOpenIcon className="size-3" />
-              {todoCollapsedCount > 0 ? `展开待处理 (${todoCollapsedCount})` : "展开待处理"}
+              {todoCollapsedCount > 0
+                ? tk(lang, `展开待处理 (${todoCollapsedCount})`, `Todo (${todoCollapsedCount})`)
+                : tk(lang, "展开待处理", "Show Todo")}
             </button>
           ) : null}
         </div>

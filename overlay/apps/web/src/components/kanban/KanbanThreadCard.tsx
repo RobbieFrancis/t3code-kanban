@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy, shadcn/no-arbitrary-values -- personal Chinese kanban fork */
-import type { DragEvent } from "react";
+import { type DragEvent, useEffect, useState } from "react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -14,8 +14,57 @@ import {
 
 import { cn } from "~/lib/utils";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { tk, useKanbanLang } from "./kanbanI18n";
 import type { KanbanCollection } from "./kanbanStorage";
 import { type EnrichedThread, extractCardSnippet, formatAge } from "./kanbanTypes";
+
+function formatElapsedCompact(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) return `${hrs}h${String(mins).padStart(2, "0")}m`;
+  if (mins > 0) return `${mins}m${String(secs).padStart(2, "0")}s`;
+  return `${secs}s`;
+}
+
+function LiveElapsedBadge({ startedAtIso }: { readonly startedAtIso: string }) {
+  const lang = useKanbanLang();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks live elapsed run duration once per second while card is actively running
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const startMs = Date.parse(startedAtIso);
+  if (!Number.isFinite(startMs)) return null;
+  const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const isLong = elapsedSec >= 600;
+
+  return (
+    <span
+      className={cn(
+        "rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums",
+        isLong ? "bg-warning/15 text-warning" : "bg-info/12 text-info",
+      )}
+      aria-label={
+        isLong
+          ? tk(lang, "已运行超过 10 分钟，建议点开确认是否卡住", "Running >10m, check if stalled")
+          : undefined
+      }
+    >
+      {isLong
+        ? tk(
+            lang,
+            `耗时 ${formatElapsedCompact(elapsedSec)}`,
+            `Slow ${formatElapsedCompact(elapsedSec)}`,
+          )
+        : formatElapsedCompact(elapsedSec)}
+    </span>
+  );
+}
 
 export interface KanbanThreadCardProps {
   readonly item: EnrichedThread;
@@ -56,8 +105,13 @@ export function KanbanThreadCard({
   onCloseTagMenu,
   onToggleCollection,
 }: KanbanThreadCardProps) {
+  const lang = useKanbanLang();
   const linkedCols = collections.filter((c) => c.threadKeys.includes(item.key));
   const modelName = item.thread.modelSelection?.model ?? "";
+  const runStartedAt =
+    item.thread.runtime?.activityStartedAt ??
+    item.thread.latestRun?.startedAt ??
+    item.thread.updatedAt;
   const hasGreenDoneCheck =
     item.column === "confirm" &&
     !item.isWorking &&
@@ -112,27 +166,27 @@ export function KanbanThreadCard({
           className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
         >
           <ArrowUpRightIcon className="size-3" />
-          {"进入"}
+          {tk(lang, "进入", "Open")}
         </button>
         {item.column !== "archived" ? (
           <button
             type="button"
-            aria-label="验收归档"
+            aria-label={tk(lang, "验收归档", "Archive")}
             onClick={() => onSettle(item)}
             className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-success hover:bg-muted"
           >
             <CheckIcon className="size-3" />
-            {"归档"}
+            {tk(lang, "归档", "Archive")}
           </button>
         ) : (
           <button
             type="button"
-            aria-label="恢复到待验收"
+            aria-label={tk(lang, "恢复到待验收", "Restore")}
             onClick={() => onUnsettle(item)}
             className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-foreground hover:bg-muted"
           >
             <RotateCcwIcon className="size-3" />
-            {"恢复"}
+            {tk(lang, "恢复", "Restore")}
           </button>
         )}
         <button
@@ -287,14 +341,20 @@ export function KanbanThreadCard({
           <span className="shrink-0 opacity-60">· {formatAge(item.ageHours)}</span>
         </span>
         <span className="flex shrink-0 items-center gap-1">
-          {item.needsInput ? (
-            <span className="rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
-              {"待确认"}
-            </span>
-          ) : null}
-          {item.isError ? (
+          {item.isWorking && runStartedAt ? (
+            <LiveElapsedBadge startedAtIso={runStartedAt} />
+          ) : item.isError ? (
             <span className="rounded-md bg-destructive/12 px-1.5 py-0.5 font-medium text-destructive">
-              {"中断"}
+              {tk(lang, "中断", "Failed")}
+            </span>
+          ) : item.needsInput ? (
+            <span className="rounded-md bg-warning/12 px-1.5 py-0.5 font-medium text-warning">
+              {tk(lang, "待确认", "Input")}
+            </span>
+          ) : hasGreenDoneCheck ? (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-success/12 px-1.5 py-0.5 font-medium text-success">
+              <CircleCheckIcon className="size-2.5" />
+              {item.isUnseenDone ? tk(lang, "新完成", "Done") : tk(lang, "未查看", "Unread")}
             </span>
           ) : null}
           {item.openPrCount > 0 ? (
@@ -303,20 +363,11 @@ export function KanbanThreadCard({
               {item.openPrCount}
             </span>
           ) : null}
-          {hasGreenDoneCheck ? (
-            <span className="inline-flex items-center gap-0.5 rounded-md bg-success/12 px-1.5 py-0.5 font-medium text-success">
-              <CircleCheckIcon className="size-2.5" />
-              {item.isUnseenDone ? "新完成" : "未查看"}
-            </span>
-          ) : null}
           {item.thread.pinnedAt !== null ? (
             <PinIcon className="size-2.5 text-muted-foreground/80" />
           ) : null}
-          {item.isSnoozed ? (
-            <span className="rounded-md bg-muted px-1.5 py-0.5 text-2xs">{"暂缓"}</span>
-          ) : null}
           {modelName ? (
-            <span className="hidden rounded bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground xl:inline">
+            <span className="hidden rounded bg-muted/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 xl:inline">
               {modelName.replace("gemini-4-", "g4-").replace("gpt-6.2-", "6.2-")}
             </span>
           ) : null}

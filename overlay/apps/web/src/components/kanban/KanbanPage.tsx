@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-untranslated-copy, shadcn/no-arbitrary-values -- community Chinese kanban frontend */
+/* oxlint-disable t3code/no-untranslated-copy -- community kanban frontend */
 import {
   scopeThreadRef,
   scopedThreadKey,
@@ -19,14 +19,7 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  CheckIcon,
-  CircleCheckIcon,
-  PanelLeftCloseIcon,
-  PlayIcon,
-  PlusIcon,
-  Trash2Icon,
-} from "lucide-react";
+import { CheckCheckIcon, CircleCheckIcon } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 
 import { isEditableFocused } from "~/lib/editableFocus";
@@ -56,17 +49,18 @@ import { KanbanListView, KanbanProjectsView } from "./KanbanAltViews";
 import {
   type KanbanStagedAttachment,
   deleteQueuedTodoAttachments,
-  getQueuedTodoAttachmentCount,
   revokeKanbanAttachments,
   setQueuedTodoAttachments,
   takeQueuedTodoAttachments,
   uploadKanbanAttachmentsForTurn,
 } from "./kanbanAttachments";
+import { tk, useKanbanLang } from "./kanbanI18n";
 import { KanbanHeaderBar } from "./KanbanHeaderBar";
 import { loadLastKanbanModel } from "./KanbanModelPicker";
 import { KanbanNewTaskModal, type NewTaskDraftPayload } from "./KanbanNewTaskModal";
 import { KanbanPreviewDrawer } from "./KanbanPreviewDrawer";
 import { KanbanThreadCard } from "./KanbanThreadCard";
+import { KanbanTodoColumn } from "./KanbanTodoColumn";
 import {
   COLLECTION_COLORS,
   consumePendingKanbanPreview,
@@ -84,7 +78,6 @@ import {
   type KanbanCollection,
   type KanbanPrefs,
   type KanbanTodoItem,
-  type TodoColumnFilter,
 } from "./kanbanStorage";
 import {
   type BoardColumnId,
@@ -99,6 +92,7 @@ import {
 } from "./kanbanTypes";
 
 export function KanbanPage() {
+  const lang = useKanbanLang();
   const navigate = useNavigate();
   const { environments } = useEnvironments();
   const projects = useProjects();
@@ -579,6 +573,7 @@ export function KanbanPage() {
     readonly prompt: string;
     readonly modelSelection?: ModelSelection | null | undefined;
     readonly attachments?: readonly KanbanStagedAttachment[] | undefined;
+    readonly useWorktree?: boolean | undefined;
   }): Promise<ReturnType<typeof newThreadId> | null> => {
     const attachments = input.attachments ?? [];
     const modelSelection = resolveDirectDispatchModel(
@@ -605,6 +600,16 @@ export function KanbanPage() {
     const threadId = newThreadId();
     const createdAt = nowIsoString();
     const cleanTitle = input.title.trim().slice(0, 80) || "看板新任务";
+    const prepareWorktree =
+      input.useWorktree && input.project?.workspaceRoot
+        ? {
+            prepareWorktree: {
+              projectCwd: input.project.workspaceRoot,
+              baseBranch: "HEAD",
+            },
+            runSetupScript: true,
+          }
+        : {};
 
     try {
       const uploadedAttachments = await uploadKanbanAttachmentsForTurn(
@@ -637,6 +642,7 @@ export function KanbanPage() {
               worktreePath: null,
               createdAt,
             },
+            ...prepareWorktree,
           },
           createdAt,
         },
@@ -727,12 +733,27 @@ export function KanbanPage() {
       prompt,
       modelSelection: payload.modelSelection,
       attachments: payload.attachments,
+      useWorktree: payload.useWorktree,
     });
     if (createdThreadId) {
       toastManager.add({
         type: "success",
-        title: `已直接发出：${cleanTitle.slice(0, 24)}`,
-        description: `${proj.project.title} · 已进入「正在处理」列`,
+        title: tk(
+          lang,
+          `已直接发出：${cleanTitle.slice(0, 24)}`,
+          `Dispatched: ${cleanTitle.slice(0, 24)}`,
+        ),
+        description: payload.useWorktree
+          ? tk(
+              lang,
+              `${proj.project.title} · 正在初始化独立 Worktree 并执行`,
+              `${proj.project.title} · Preparing isolated worktree`,
+            )
+          : tk(
+              lang,
+              `${proj.project.title} · 已进入「正在处理」列`,
+              `${proj.project.title} · Moved to Running`,
+            ),
       });
     }
   };
@@ -923,8 +944,6 @@ export function KanbanPage() {
     return true;
   });
 
-  const totalVisibleTodoCount = visibleManualTodos.length;
-
   const col4Items = col4Mode === "archived" ? archivedItems : viewedItems;
   const orderedVisibleThreads = [...runningItems, ...confirmItems, ...col4Items];
   const previewItem = previewKey
@@ -950,6 +969,33 @@ export function KanbanPage() {
     const remainingConfirm = confirmItems.filter((t) => t.key !== item.key);
     handleSettle(item);
     setPreviewKey(remainingConfirm[0]?.key ?? null);
+  };
+
+  const handleMarkViewedAndNext = (item: EnrichedThread) => {
+    const remainingConfirm = confirmItems.filter((t) => t.key !== item.key);
+    handleMarkThreadViewed(item);
+    setPreviewKey(remainingConfirm[0]?.key ?? null);
+  };
+
+  const clearableConfirmItems = confirmItems.filter((t) => !t.isError && !t.needsInput);
+  const handleMarkAllConfirmViewed = () => {
+    if (clearableConfirmItems.length === 0) return;
+    const visitedAt = nowIsoString();
+    for (const item of clearableConfirmItems) {
+      useUiStateStore.getState().markThreadVisited(item.key, visitedAt);
+      void visitThreadCommand({
+        environmentId: item.thread.environmentId,
+        input: { threadId: item.thread.id, visitedAt },
+      });
+    }
+    toastManager.add({
+      type: "success",
+      title: tk(
+        lang,
+        `已将 ${clearableConfirmItems.length} 条完成项标为已看`,
+        `Marked ${clearableConfirmItems.length} completed threads as viewed`,
+      ),
+    });
   };
 
   const renderThreadCard = (item: EnrichedThread) => (
@@ -1002,170 +1048,35 @@ export function KanbanPage() {
         {prefs.view === "board" ? (
           <div
             className={cn(
-              "grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-x-auto p-4",
-              prefs.showTodoColumn ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3",
+              "grid min-h-0 min-w-0 flex-1 gap-4 overflow-x-auto p-4",
+              prefs.focusMode
+                ? "grid-cols-1 md:grid-cols-2"
+                : prefs.showTodoColumn
+                  ? "grid-cols-[repeat(4,minmax(18rem,1fr))]"
+                  : "grid-cols-[repeat(3,minmax(18rem,1fr))]",
             )}
           >
             {/* Column 1: 待处理排队 */}
-            {prefs.showTodoColumn ? (
-              <section
+            {!prefs.focusMode && prefs.showTodoColumn ? (
+              <KanbanTodoColumn
+                dragActive={dragOverCol === "todo"}
                 onDragOver={(e) => {
                   e.preventDefault();
                   setDragOverCol("todo");
                 }}
                 onDragLeave={() => setDragOverCol((cur) => (cur === "todo" ? null : cur))}
                 onDrop={(e) => onDropColumn(e, "todo")}
-                className={cn(
-                  "flex min-h-0 flex-col rounded-2xl border bg-muted/25 transition-colors",
-                  dragOverCol === "todo"
-                    ? "border-primary ring-1 ring-primary"
-                    : "border-border/55",
-                )}
-              >
-                <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2">
-                  <span className="flex min-w-0 items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
-                    <span className="size-2 shrink-0 rounded-full bg-muted-foreground/70" />
-                    <span className="truncate">{"待处理"}</span>
-                    <span className="rounded-md bg-background/80 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
-                      {totalVisibleTodoCount}
-                    </span>
-                  </span>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      aria-label="新建任务"
-                      onClick={() => setAddingTodo(true)}
-                      className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-                    >
-                      <PlusIcon className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="收起待处理列"
-                      onClick={() => updatePrefs({ showTodoColumn: false })}
-                      className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-                    >
-                      <PanelLeftCloseIcon className="size-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Filter strip */}
-                <div className="flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-border/50 px-3 pb-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  {(
-                    [
-                      ["all", "全部", todoCounts.all],
-                      ["high", "高优", todoCounts.high],
-                    ] as const
-                  ).map(([cat, label, cnt]) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => updatePrefs({ todoCategory: cat as TodoColumnFilter })}
-                      className={cn(
-                        "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-2xs transition-colors",
-                        prefs.todoCategory === cat
-                          ? "bg-card font-medium text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
-                      )}
-                    >
-                      <span>{label}</span>
-                      <span className="tabular-nums opacity-65">{cnt}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5">
-                  {visibleManualTodos.map((todo) => {
-                    const attCount = getQueuedTodoAttachmentCount(todo.id);
-                    const modelTag = todo.modelSelection?.model
-                      ? todo.modelSelection.model
-                          .replace("gemini-4-", "g4-")
-                          .replace("gpt-6.2-", "6.2-")
-                      : "";
-                    return (
-                      <div
-                        key={todo.id}
-                        draggable
-                        onDragStart={(e) => onDragStartTodo(e, todo)}
-                        className={cn(
-                          "group relative flex items-start gap-2.5 rounded-xl border border-border/65 bg-card px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-border hover:shadow-xs",
-                          todo.priority === "high" && "border-l-2 border-l-destructive",
-                        )}
-                      >
-                        <button
-                          type="button"
-                          aria-label="自己干完了，勾掉"
-                          onClick={() => {
-                            handleDeleteTodo(todo.id);
-                            toastManager.add({
-                              type: "success",
-                              title: `已勾掉待办：${todo.title.slice(0, 24)}`,
-                            });
-                          }}
-                          className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-muted-foreground/40 text-transparent transition-colors hover:border-success hover:bg-success/15 hover:text-success"
-                        >
-                          <CheckIcon className="size-2.5" />
-                        </button>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="text-[13px] leading-snug font-medium text-card-foreground">
-                              {todo.title}
-                            </span>
-                            {todo.priority === "high" ? (
-                              <span className="mt-1 size-1.5 shrink-0 rounded-full bg-destructive" />
-                            ) : null}
-                          </div>
-                          {todo.prompt !== todo.title ? (
-                            <p className="mt-1 line-clamp-2 text-2xs text-muted-foreground">
-                              {todo.prompt}
-                            </p>
-                          ) : null}
-                          <div className="mt-2 flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                            <span className="flex min-w-0 items-center gap-1.5 truncate">
-                              <span className="truncate">{`${todo.projectTitle} · ${shortenHost(todo.hostLabel)}`}</span>
-                              {modelTag ? (
-                                <span className="rounded bg-muted/70 px-1 py-0.5 font-mono text-[10px]">
-                                  {modelTag}
-                                </span>
-                              ) : null}
-                              {attCount > 0 ? (
-                                <span className="rounded bg-primary/10 px-1 py-0.5 text-[10px] font-medium text-primary">
-                                  {`附件 ${attCount}`}
-                                </span>
-                              ) : null}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                              <button
-                                type="button"
-                                onClick={() => void handleLaunchTodo(todo)}
-                                className="inline-flex items-center gap-0.5 rounded-md bg-primary px-2 py-0.5 text-2xs font-medium text-primary-foreground hover:opacity-90"
-                              >
-                                <PlayIcon className="size-2.5" />
-                                {"交给AI"}
-                              </button>
-                              <button
-                                type="button"
-                                aria-label="删除待办"
-                                onClick={() => handleDeleteTodo(todo.id)}
-                                className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-destructive"
-                              >
-                                <Trash2Icon className="size-3" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-
-                  {totalVisibleTodoCount === 0 ? (
-                    <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-                      <span>{"暂无待处理"}</span>
-                    </div>
-                  ) : null}
-                </div>
-              </section>
+                todoCategory={prefs.todoCategory}
+                onChangeCategory={(category) => updatePrefs({ todoCategory: category })}
+                totalTodoCount={todoCounts.all}
+                highPriorityCount={todoCounts.high}
+                visibleTodos={visibleManualTodos}
+                onOpenNewTask={() => setAddingTodo(true)}
+                onCollapse={() => updatePrefs({ showTodoColumn: false })}
+                onDragStartTodo={onDragStartTodo}
+                onDeleteTodo={handleDeleteTodo}
+                onLaunchTodo={(todo) => void handleLaunchTodo(todo)}
+              />
             ) : null}
 
             {/* Column 2: 正在处理 */}
@@ -1177,14 +1088,14 @@ export function KanbanPage() {
               onDragLeave={() => setDragOverCol((cur) => (cur === "running" ? null : cur))}
               onDrop={(e) => onDropColumn(e, "running")}
               className={cn(
-                "flex min-h-0 flex-col rounded-2xl border bg-muted/25 transition-colors",
+                "flex min-h-0 min-w-72 flex-col rounded-2xl border bg-muted/25 transition-colors",
                 dragOverCol === "running" ? "border-info ring-1 ring-info" : "border-border/55",
               )}
             >
               <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
                 <span className="flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
                   <span className="size-2 animate-pulse rounded-full bg-info" />
-                  {"正在处理"}
+                  {tk(lang, "正在处理", "Running")}
                   <span className="rounded-md bg-info/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-info">
                     {runningItems.length}
                   </span>
@@ -1194,7 +1105,7 @@ export function KanbanPage() {
                 {runningItems.map(renderThreadCard)}
                 {runningItems.length === 0 ? (
                   <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-                    {"暂无进行中任务"}
+                    {tk(lang, "暂无进行中任务", "No running threads")}
                   </div>
                 ) : null}
               </div>
@@ -1209,7 +1120,7 @@ export function KanbanPage() {
               onDragLeave={() => setDragOverCol((cur) => (cur === "confirm" ? null : cur))}
               onDrop={(e) => onDropColumn(e, "confirm")}
               className={cn(
-                "flex min-h-0 flex-col rounded-2xl border bg-muted/25 transition-colors",
+                "flex min-h-0 min-w-72 flex-col rounded-2xl border bg-muted/25 transition-colors",
                 dragOverCol === "confirm"
                   ? "border-success ring-1 ring-success"
                   : "border-border/55",
@@ -1218,85 +1129,110 @@ export function KanbanPage() {
               <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
                 <span className="flex items-center gap-2 text-xs font-semibold tracking-tight text-foreground">
                   <CircleCheckIcon className="size-3.5 text-success" />
-                  {"待我确认"}
+                  {tk(lang, "待我确认", "Needs Review")}
                   <span className="rounded-md bg-success/12 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-success">
                     {confirmItems.length}
                   </span>
                 </span>
+                {clearableConfirmItems.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllConfirmViewed}
+                    aria-label={tk(
+                      lang,
+                      "将所有已完成（非报错/待确认）的线程一键标为已看",
+                      "Mark all completed threads (excluding errors & prompts) as viewed",
+                    )}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+                  >
+                    <CheckCheckIcon className="size-3" />
+                    <span>{tk(lang, "全标已看", "Mark all read")}</span>
+                  </button>
+                ) : null}
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
                 {confirmItems.map(renderThreadCard)}
                 {confirmItems.length === 0 ? (
                   <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-                    {"全部已确认"}
+                    {tk(lang, "全部已确认", "All caught up")}
                   </div>
                 ) : null}
               </div>
             </section>
 
             {/* Column 4: 已看过 · 推进中（可轻量切换查看近 7 天已归档） */}
-            <section
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOverCol("viewed");
-              }}
-              onDragLeave={() => setDragOverCol((cur) => (cur === "viewed" ? null : cur))}
-              onDrop={(e) => onDropColumn(e, "viewed")}
-              className={cn(
-                "flex min-h-0 flex-col rounded-2xl border bg-muted/25 transition-colors",
-                dragOverCol === "viewed"
-                  ? "border-primary ring-1 ring-primary"
-                  : "border-border/55",
-              )}
-            >
-              <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
-                <div className="inline-flex items-center rounded-lg bg-background/70 p-0.5 text-2xs">
-                  <button
-                    type="button"
-                    onClick={() => setCol4Mode("viewed")}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition-all",
-                      col4Mode === "viewed"
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <span>{"已看过"}</span>
-                    <span className="tabular-nums opacity-70">{viewedItems.length}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCol4Mode("archived")}
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-all",
-                      col4Mode === "archived"
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <span>{"已归档"}</span>
-                    <span className="tabular-nums opacity-70">{archivedItems.length}</span>
-                  </button>
-                </div>
-                {col4Mode === "viewed" && stale3dCandidates.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleBatchSettleStale()}
-                    className="rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
-                  >
-                    {`清理 >3天 (${stale3dCandidates.length})`}
-                  </button>
-                ) : null}
-              </div>
-              <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
-                {col4Items.map(renderThreadCard)}
-                {col4Items.length === 0 ? (
-                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
-                    <span>{col4Mode === "viewed" ? "暂无留存对话" : "近 7 天暂无归档"}</span>
+            {!prefs.focusMode ? (
+              <section
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragOverCol("viewed");
+                }}
+                onDragLeave={() => setDragOverCol((cur) => (cur === "viewed" ? null : cur))}
+                onDrop={(e) => onDropColumn(e, "viewed")}
+                className={cn(
+                  "flex min-h-0 min-w-72 flex-col rounded-2xl border bg-muted/25 transition-colors",
+                  dragOverCol === "viewed"
+                    ? "border-primary ring-1 ring-primary"
+                    : "border-border/55",
+                )}
+              >
+                <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5">
+                  <div className="inline-flex items-center rounded-lg bg-background/70 p-0.5 text-2xs">
+                    <button
+                      type="button"
+                      onClick={() => setCol4Mode("viewed")}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition-all",
+                        col4Mode === "viewed"
+                          ? "bg-card text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span>{tk(lang, "已看过", "Viewed")}</span>
+                      <span className="tabular-nums opacity-70">{viewedItems.length}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCol4Mode("archived")}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-all",
+                        col4Mode === "archived"
+                          ? "bg-card text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span>{tk(lang, "已归档", "Archived")}</span>
+                      <span className="tabular-nums opacity-70">{archivedItems.length}</span>
+                    </button>
                   </div>
-                ) : null}
-              </div>
-            </section>
+                  {col4Mode === "viewed" && stale3dCandidates.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleBatchSettleStale()}
+                      className="rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
+                    >
+                      {tk(
+                        lang,
+                        `清理 >3天 (${stale3dCandidates.length})`,
+                        `Archive >3d (${stale3dCandidates.length})`,
+                      )}
+                    </button>
+                  ) : null}
+                </div>
+                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
+                  {col4Items.map(renderThreadCard)}
+                  {col4Items.length === 0 ? (
+                    <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                      <span>
+                        {col4Mode === "viewed"
+                          ? tk(lang, "暂无留存对话", "No viewed threads")
+                          : tk(lang, "近 7 天暂无归档", "No archived threads in 7d")}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
           </div>
         ) : prefs.view === "projects" ? (
           <KanbanProjectsView
@@ -1341,6 +1277,7 @@ export function KanbanPage() {
             projectOptions={activeProjects.map((p) => ({
               key: p.key,
               environmentId: p.project.environmentId,
+              projectId: p.project.id,
               projectTitle: p.project.title,
               shortHost: shortenHost(p.hostLabel),
               label: `${p.project.title} · ${shortenHost(p.hostLabel)}`,
@@ -1370,6 +1307,7 @@ export function KanbanPage() {
               ageLabel: formatAge(previewItem.ageHours),
               column: previewItem.column,
             }}
+            remainingConfirmCount={confirmItems.length}
             {...(previewIndex >= 0 && orderedVisibleThreads.length > 1
               ? {
                   onPrev: () => stepPreview(-1),
@@ -1380,6 +1318,7 @@ export function KanbanPage() {
             onOpenFull={() => openThread(previewItem.thread)}
             onSettle={() => handleSettle(previewItem)}
             onSettleAndNext={() => handleSettleAndNext(previewItem)}
+            onMarkViewedAndNext={() => handleMarkViewedAndNext(previewItem)}
             onUnsettle={() => handleUnsettle(previewItem)}
             onTogglePin={() => handleTogglePin(previewItem)}
             onRename={(nextTitle) => handleRenameThread(previewItem, nextTitle)}

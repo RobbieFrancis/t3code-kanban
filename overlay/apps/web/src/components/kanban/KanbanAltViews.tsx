@@ -5,6 +5,7 @@ import { PencilIcon, PlusIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { tk, useKanbanLang } from "./kanbanI18n";
 import { type EnrichedThread, type ProjectSummaryEntry, formatAge } from "./kanbanTypes";
 
 export interface KanbanProjectsViewProps {
@@ -30,6 +31,7 @@ export function KanbanProjectsView({
   onCommitRename,
   onCancelRename,
 }: KanbanProjectsViewProps) {
+  const lang = useKanbanLang();
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
@@ -61,14 +63,14 @@ export function KanbanProjectsView({
                   onClick={() => onNewThread(scopeProjectRef(proj.environmentId, proj.projectId))}
                 >
                   <PlusIcon className="size-3" />
-                  {"新对话"}
+                  {tk(lang, "新对话", "New thread")}
                 </Button>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
                 {runCnt > 0 ? (
                   <span className="rounded-full bg-info/15 px-2 py-0.5 font-medium text-info">
-                    {`运行中 ${runCnt}`}
+                    {tk(lang, `运行中 ${runCnt}`, `Running ${runCnt}`)}
                   </span>
                 ) : null}
                 {prCnt > 0 ? (
@@ -78,10 +80,12 @@ export function KanbanProjectsView({
                 ) : null}
                 {errCnt > 0 ? (
                   <span className="rounded-full bg-destructive/15 px-2 py-0.5 font-medium text-destructive">
-                    {`待处理 ${errCnt}`}
+                    {tk(lang, `待处理 ${errCnt}`, `Attention ${errCnt}`)}
                   </span>
                 ) : null}
-                <span>{`活跃 ${proj.items.length} 条`}</span>
+                <span>
+                  {tk(lang, `活跃 ${proj.items.length} 条`, `${proj.items.length} active`)}
+                </span>
               </div>
 
               <div className="flex flex-col divide-y divide-border/60 border-t border-border/60 pt-1">
@@ -196,19 +200,28 @@ export function KanbanListView({
   onCancelRename,
   onSettle,
 }: KanbanListViewProps) {
+  const lang = useKanbanLang();
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2 text-xs">
           <span className="text-muted-foreground">
-            {`活跃 ${items.length} 条 · 已勾选 ${selectedKeys.size} 条`}
+            {tk(
+              lang,
+              `活跃 ${items.length} 条 · 已勾选 ${selectedKeys.size} 条`,
+              `${items.length} active · ${selectedKeys.size} selected`,
+            )}
           </span>
           <div className="flex items-center gap-1.5">
             <Button size="xs" variant="outline" onClick={onSelectStale3d}>
-              {`勾选 >3天 (${stale3dCandidates.length})`}
+              {tk(
+                lang,
+                `勾选 >3天 (${stale3dCandidates.length})`,
+                `Select >3d (${stale3dCandidates.length})`,
+              )}
             </Button>
             <Button size="xs" disabled={selectedKeys.size === 0} onClick={onBatchSettle}>
-              {"批量归档"}
+              {tk(lang, "批量归档", "Archive selected")}
             </Button>
           </div>
         </div>
@@ -283,7 +296,7 @@ export function KanbanListView({
                     onClick={() => onSettle(item)}
                     className="rounded border border-border px-2 py-0.5 text-2xs hover:border-success hover:text-success"
                   >
-                    {"归档"}
+                    {tk(lang, "归档", "Archive")}
                   </button>
                 </div>
               </div>
