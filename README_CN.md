@@ -72,6 +72,10 @@
 2. 选中包含 `index.html` 的 `dist` 文件夹（一键脚本默认放在 `~/.t3code-kanban/dist`），点击 **信任并使用**。
 3. 点击左侧栏的 **活动看板** 即可使用。
 
+### 以后如何更新
+
+已经装过的话，不需要重新选目录或重新信任：直接再跑一遍上面同一行安装命令即可。脚本会自动拉取最新 Release、把旧版本备份到 `~/.t3code-kanban/dist.prev` 并原地替换 `dist`，然后在 T3 Code 里按一下 **`Cmd+R`**（Windows/Linux 按 `Ctrl+R`）刷新就立刻生效。
+
 ### 让 AI 帮你装
 
 不想自己开终端？把下面这句话直接发给 T3 Code（或 Claude Code / Codex）：

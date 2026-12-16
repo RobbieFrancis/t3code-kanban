@@ -72,6 +72,10 @@ Then load it inside T3 Code:
 2. Pick the unzipped `dist` folder containing `index.html` (default: `~/.t3code-kanban/dist`) and click **Trust & Use**.
 3. Open **活动看板** in the sidebar.
 
+### Updating to the latest release
+
+Already installed? Re-run the exact same one-line command above — the installer automatically fetches the latest release, backs up your previous version to `~/.t3code-kanban/dist.prev`, and swaps `dist` in place. Then press **`Cmd+R`** (`Ctrl+R` on Windows/Linux) in T3 Code to reload (no need to re-trust).
+
 ### Let your agent install it
 
 Prefer not to touch a terminal? Paste this into T3 Code (or Claude Code / Codex):

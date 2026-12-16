@@ -1,15 +1,26 @@
 param(
-  [string]$Tag = "v0.1.16-kanban.1",
+  [string]$Tag = "",
   [string]$InstallRoot = "$env:USERPROFILE\.t3code-kanban"
 )
 
 $ErrorActionPreference = "Stop"
 $Repo = "fingerless-527/t3code-kanban"
+$FallbackTag = "v0.1.16-kanban.2"
+if ([string]::IsNullOrWhiteSpace($Tag)) {
+  try {
+    $Latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "t3code-kanban-installer" }
+    $Tag = $Latest.tag_name
+  } catch {
+    $Tag = $FallbackTag
+  }
+  if ([string]::IsNullOrWhiteSpace($Tag)) { $Tag = $FallbackTag }
+}
 $T3Version = ($Tag -split "-kanban\.")[0]
 $Asset = "t3code-kanban-dist-$T3Version.zip"
 $Url = "https://github.com/$Repo/releases/download/$Tag/$Asset"
 $DistDir = Join-Path $InstallRoot "dist"
 $PrevDir = Join-Path $InstallRoot "dist.prev"
+$IsUpdate = Test-Path $DistDir
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("t3code-kanban-" + [System.Guid]::NewGuid().ToString("N"))
 
 try {
@@ -36,13 +47,18 @@ try {
   Move-Item -Path $SrcDir -Destination $DistDir
 
   Write-Host ""
-  Write-Host "Done! T3 Code Kanban ($T3Version) is ready at:"
+  Write-Host "Done! T3 Code Kanban ($Tag) is ready at:"
   Write-Host "  $DistDir"
   Write-Host ""
-  Write-Host "Next step in T3 Code:"
-  Write-Host "  1. Open menu: View -> Use Custom Frontend..."
-  Write-Host "  2. Choose folder: $DistDir"
-  Write-Host "  3. Click Trust & Use"
+  if ($IsUpdate) {
+    Write-Host "Updated in place (previous version backed up to $PrevDir)."
+    Write-Host "Just press Ctrl+R in T3 Code to reload - no need to re-trust."
+  } else {
+    Write-Host "Next step in T3 Code:"
+    Write-Host "  1. Open menu: View -> Use Custom Frontend..."
+    Write-Host "  2. Choose folder: $DistDir"
+    Write-Host "  3. Click Trust & Use"
+  }
 } finally {
   if (Test-Path $TmpDir) { Remove-Item -Recurse -Force $TmpDir }
 }
