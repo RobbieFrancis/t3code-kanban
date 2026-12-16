@@ -1,75 +1,99 @@
-# T3 Code Kanban（活动项目看板）
+<p align="center">
+  <img src="./assets/logo.svg" width="76" height="76" alt="T3 Code Kanban logo" />
+</p>
 
-[English](README.md) · 简体中文
+<h1 align="center">T3 Code Kanban（活动项目看板）</h1>
 
-给 [T3 Code](https://github.com/pingdotgg/t3code) 重度用户做的 **4 列注意力流转看板**，用来把同时推进的多个 AI 对话和待办理顺。
+<p align="center">长在 T3 Code 里的 4 列注意力流转看板，让多 Agent 并行工作清清爽爽。</p>
 
-> 基于 T3 Code 官方原生的「使用自定义前端（Use Custom Frontend）」机制运行：不修改软件安装包本体、不上传任何数据、零外部依赖，随时可在菜单一键切回原版界面。
+<p align="center">
+  <a href="https://github.com/fingerless-527/t3code-kanban/releases/latest"><strong>直接下载</strong></a> ·
+  <a href="#30-秒快速上手">快速上手</a> ·
+  <a href="#让-ai-帮你装">让 AI 帮你装</a> ·
+  <a href="#从源码构建">源码构建</a> ·
+  <a href="./README.md">English</a>
+</p>
 
----
+<p align="center">
+  <img src="https://img.shields.io/badge/T3_Code-v0.1.16-111827?style=flat-square" alt="T3 Code v0.1.16" />
+  <img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" alt="MIT License" />
+  <img src="https://img.shields.io/badge/零侵入-不改本体-10B981?style=flat-square" alt="零侵入不改本体" />
+</p>
 
-## 为什么做它
+<p align="center">
+  <img src="./assets/hero-preview.svg" width="100%" alt="T3 Code Kanban 四列注意力看板示意图：待处理、正在处理、待我确认（原生绿勾）、已看过与已归档" />
+</p>
 
-当你每天在 T3 Code 里同时跑 5–15 个 AI 任务时，左侧栏很快会变成一条翻不到头的长列表：很难一眼看清哪些还在跑、哪些刚跑完等你确认、哪些已经看过了。
+当你同时跑 5 到 15 个 AI 对话、跨好几个项目甚至多台机器时，原生的单列侧边栏很快就会失控——你一眼看不出谁还在跑、谁刚跑完等你拍板、谁已经看过了。
 
-这个看板在左侧栏增加了一个「活动看板」入口，按你的注意力状态自动把所有对话分成 4 列：
-
-1. **待处理**：本地任务排队队列，支持高优筛选、新建任务、直接拖进「正在处理」交给 AI。
-2. **正在处理**：当前正在运行的 AI 对话（支持多机器统一汇总）。
-3. **待我确认**：AI 刚刚跑完还没看过的对话（带 T3 原生绿色对勾）、等待你审批/回复的对话，以及异常中断的对话。
-4. **已看过 / 已归档**：已经确认过的对话，按「置顶优先，其余严格按最新时间倒序」排列；列头可轻量切换到近 7 天已归档列表随时恢复。
-
----
-
-## 核心特性
-
-- **看板内直接发任务不跳转**：新建任务弹窗里按 `Enter` 直接创建并交给 AI（`Shift+Enter` 换行），任务直接进入「正在处理」列，不打断当前看板视角。
-- **模型与思考深度直选**：新建任务和预览回复里都能直接切换 Provider、模型与思考深度，按机器自动记忆上次选择。
-- **直接粘贴截图与文件**：支持 `Cmd+V` / `Ctrl+V` 粘贴截图、拖拽文件或点击选文件，和原生聊天输入框一样顺手。
-- **居中原生对话浮层**：单击任意卡片弹出原生对话时间线，可直接追问、切模型、停止运行、归档/暂缓/置顶，支持 `Alt+←` / `Alt+→` 连续翻看；打开即同步 T3 原生已读状态。
-- **就地改对话名称**：看板卡片悬停点铅笔、预览浮层双击标题或点铅笔，以及项目/列表视图里都能直接重命名，原生同步到左侧栏和多设备。
-- **多视图与批量整理**：支持「看板 / 项目 / 列表」三种视图，按机器、项目、人工/自动任务、自定义专题筛选，支持一键清理超 3 天沉睡线程。
+**T3 Code Kanban** 通过 [T3 Code](https://github.com/pingdotgg/t3code) 官方自带的 **使用自定义前端（Use Custom Frontend）** 机制，直接把一套安静、顺手的 4 列看板放进 T3 Code 侧边栏里：不用额外起服务，不修改软件本体，不习惯随时一键切回原版。
 
 ---
 
-## 30 秒快速上手（无需安装任何开发环境）
+## 四列如何帮你省心
 
-当前预构建包适配 **T3 Code v0.1.16**（可在 T3 Code「关于」中查看版本号）。
+| 列名 | 会自动流进来的内容 | 你要做的事 |
+| --- | --- | --- |
+| **待处理** | 你的本地任务排队队列，支持按高优筛选 | 回车新建任务，或直接拖进「正在处理」交给 AI |
+| **正在处理** | 本地或远程机器上正在执行的对话 | 一眼看清并发进度，点开随时查看或停止 |
+| **待我确认** | AI 刚跑完的新完成对话（原生绿勾 `✓`）、等你审批的对话、异常中断 | 单击原地弹浮层看完、直接追问或归档 |
+| **已看过 / 已归档** | 你已经看过的留存对话，**置顶优先，其余严格按最新时间倒序** | 继续推进、置顶、批量清理超 3 天沉睡线程，或切换近 7 天归档 |
 
-### 方式一：macOS / Linux 一行命令自动下载（推荐）
+---
 
-打开终端执行：
+## 核心体验
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.sh | bash
+- **留在看板里就能发任务。** 点「新建任务」按 `Enter` 直接发出（`Shift+Enter` 换行），任务直接进「正在处理」列，不会把你拉离当前看板。
+- **居中原生对话浮层。** 单击任意卡片原地查看原生对话时间线，直接追问、粘贴截图（`Cmd+V` / `Ctrl+V`）、拖拽文件，还能随时切换模型与思考深度。
+- **原生已读状态同步。** 打开浮层看一眼就会自动同步 T3 原生已读水位，绿色对勾在看板和侧边栏两边同步消掉，不用重复点。
+- **随手就地改名。** 卡片悬停点铅笔、浮层双击标题或点铅笔，以及项目/列表视图里都能直接改对话名称，原生同步到左侧栏和多设备。
+- **三视图 + 轻量筛选。** 支持「看板 / 项目 / 列表」切换，按机器、项目、人工/自动任务、自定义专题或 48h 活跃筛选。
+- **100% 纯本地、可逆。** 只和你自己的 T3 Code 服务端通信，无任何外部请求、无统计埋点、不动原安装包一字节。
+
+---
+
+## 30 秒快速上手
+
+适配 **T3 Code v0.1.16** *（可在 T3 Code「关于」中查看版本号）*。无需安装 Node、Git 或任何开发环境。
+
+| 系统 | 一行下载命令 |
+| --- | --- |
+| **macOS / Linux** | `curl -fsSL https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.sh \| bash` |
+| **Windows (PowerShell)** | `irm https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.ps1 \| iex` |
+| **手动下载** | 打开 [Releases](https://github.com/fingerless-527/t3code-kanban/releases/latest) 下载 `t3code-kanban-dist-v0.1.16.zip` 解压 |
+
+下载解压后，在 T3 Code 里启用：
+
+1. 顶部菜单栏点 **视图 → 使用自定义前端…**（英文版为 **View → Use Custom Frontend…**）。
+2. 选中包含 `index.html` 的 `dist` 文件夹（一键脚本默认放在 `~/.t3code-kanban/dist`），点击 **信任并使用**。
+3. 点击左侧栏的 **活动看板** 即可使用。
+
+### 让 AI 帮你装
+
+不想自己开终端？把下面这句话直接发给 T3 Code（或 Claude Code / Codex）：
+
+```text
+请运行 https://github.com/fingerless-527/t3code-kanban 的安装脚本，把最新版预构建包下载解压到 ~/.t3code-kanban/dist，确认 index.html 存在后，把目录路径告诉我，方便我在「视图 -> 使用自定义前端」里选中。不要改动 T3 Code 安装包本体和 desktop-settings.json。
 ```
 
-### 方式二：Windows PowerShell 一行命令自动下载
+---
 
-打开 PowerShell 执行：
+## 常用快捷键
 
-```powershell
-irm https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.ps1 | iex
-```
-
-### 方式三：手动下载压缩包
-
-1. 打开 [Releases 页面](https://github.com/fingerless-527/t3code-kanban/releases/latest)，下载 `t3code-kanban-dist-v0.1.16.zip`。
-2. 解压到一个固定不会误删的目录（例如 `~/.t3code-kanban/dist` 或 `D:\t3code-kanban\dist`），确认里面直接包含 `index.html`。
-
-### 在 T3 Code 里启用
-
-1. 在 T3 Code 顶部菜单栏点 **视图 -> 使用自定义前端…**（英文版为 **View -> Use Custom Frontend…**）。
-2. 选择刚刚解压出来的 `dist` 文件夹，点击 **信任并使用**。
-3. 点击左侧栏的 **活动看板**（或底部菜单里的 **Kanban**）即可进入。
-
-> **想恢复官方原版？** 在顶部菜单栏点「视图 -> 恢复默认前端（或清除自定义前端）」即可秒切回原版，不会丢失任何历史对话。
+| 快捷键 | 作用 |
+| --- | --- |
+| `Enter` / `Shift+Enter` | 新建任务直发或快捷回复发送 / 换行 |
+| `Alt+←` / `Alt+→` | 在预览浮层里切换上一条 / 下一条对话 |
+| `Esc` | 取消就地改名，或关闭当前浮层 |
+| `Cmd+V` / `Ctrl+V` | 在新建任务或快捷回复里直接粘贴截图或文件 |
+| 双击卡片 | 直接跳进 T3 原生完整对话窗口 |
+| 双击浮层标题 | 原地重命名当前对话 |
 
 ---
 
-## 开发者从源码自行构建
+## 从源码构建
 
-如果你希望查看全部源码或适配后续新版本 T3 Code（需本机已有 `git`、`node`、`pnpm`、`vp`）：
+适合想看全部代码或自行适配新版本的开发者（需本机已有 `git`、`node`、`pnpm`、`vp`）：
 
 ```bash
 git clone https://github.com/fingerless-527/t3code-kanban.git
@@ -77,20 +101,21 @@ cd t3code-kanban
 ./scripts/build-from-source.sh v0.1.16
 ```
 
-脚本会自动浅克隆对应版本的 `pingdotgg/t3code`，应用 `patches/` 补丁和 `overlay/` 看板源码，通过静态检查后生成 `dist/` 目录。
+脚本会浅克隆对应版本的 `pingdotgg/t3code`，应用 [`patches/`](./patches) 里的 4 文件轻量侧边栏补丁和 [`overlay/`](./overlay) 看板源码，生成干净的 `dist/` 目录。
 
 ---
 
-## 常见问题
+## 大家最关心的 4 个问题
 
-- **会修改我的 T3 Code 安装包吗？** 不会。走的是官方自带的 Custom Frontend 加载机制，原安装包一字节不动。
-- **会收集或上传我的对话数据吗？** 不会。纯本地静态前端，只与你自己的 T3 Code 服务端通信，无任何第三方请求或统计埋点。
-- **以后 T3 Code 官方升级版本怎么办？** 在本仓库 Releases 下载对应新版本的压缩包覆盖解压，或在 T3 菜单里切回默认前端等待跟版即可。
+- **会改我的 T3 Code 安装包吗？** 不会。完全走官方自带的 Custom Frontend 加载入口，原应用零修改。
+- **会上传我的对话或代码吗？** 不会。纯本地静态页面，只连接你自己的 T3 Code 服务，本地待办与偏好仅存在浏览器 `localStorage`。
+- **不习惯怎么切回原版？** 顶部菜单点 **视图 → 恢复默认前端**（或清除自定义前端）即可秒回原版，任何对话数据都不会丢。
+- **T3 Code 官方升版了怎么办？** 等本仓库 Releases 更新对应版本包覆盖解压，或者自己跑一行 `./scripts/build-from-source.sh <新版本号>` 即可。
 
 ---
 
 ## 作者与开源协议
 
-由 **会飞的三十（[fingerless-527](https://github.com/fingerless-527)）** 维护——平时做传统业务、不手写代码，但习惯用 AI 亲手造自己每天真要用的小工具。
+由 **会飞的三十（[fingerless-527](https://github.com/fingerless-527)）** 维护——平时在传统行业带业务，不手写代码，但习惯用 AI 亲手造自己每天真要用的小工具。
 
-本项目基于 [MIT License](LICENSE) 开源，核心框架基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code)（MIT）。
+基于 [MIT License](LICENSE) 开源，核心框架基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code)（MIT）。
