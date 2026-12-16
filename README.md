@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/hero-preview.svg" width="100%" alt="T3 Code Kanban 4-column attention board preview: Todo, Running, Needs Review with native green checkmark, and Viewed/Archived" />
+  <img src="./assets/hero-board.png" width="100%" alt="T3 Code Kanban 4-column attention board: Todo, Running, Needs Review with native green checkmark, and Viewed/Archived" />
 </p>
 
 When you run 5–15 AI agents in parallel across projects and machines, a flat sidebar turns into noise. You stop seeing what is still running, what just finished waiting for your review, and what you have already checked.
@@ -49,6 +49,10 @@ When you run 5–15 AI agents in parallel across projects and machines, a flat s
 - **Inline thread renaming.** Rename any thread right on a Kanban card, inside the modal header, or in Projects and List views — synced natively across devices.
 - **Three views, zero clutter.** Flip between **Board**, **Projects**, and **List** views; filter by host, project, human vs. automated runs, custom collections, or 48h active window.
 - **100% local & reversible.** Talks only to your own T3 Code server. Zero analytics, zero external servers, zero modifications to the T3 Code app binary.
+
+<p align="center">
+  <img src="./assets/hero-modal.png" width="100%" alt="Centered native T3 thread preview modal with inline rename, screenshot attachment, model/effort picker, and quick reply" />
+</p>
 
 ---
 
