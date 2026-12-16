@@ -1,10 +1,13 @@
 /* oxlint-disable t3code/no-untranslated-copy -- community Chinese kanban frontend */
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { ModelSelection } from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import type { ModelSelection, RunId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import {
   AlertTriangleIcon,
+  ArrowUpIcon,
   ArrowUpRightIcon,
   CheckIcon,
   ChevronLeftIcon,
@@ -96,6 +99,9 @@ export function KanbanPreviewDrawer({
   const threadState = useEnvironmentThread(environmentId, threadId);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn);
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn);
+  const cancelQueuedRun = useOrchestrationCommand(threadEnvironment.cancelQueuedRun);
+  const promoteQueuedRun = useOrchestrationCommand(threadEnvironment.promoteQueuedRun);
+  const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue);
 
   const [replyText, setReplyText] = useState("");
   const [replyAttachments, setReplyAttachments] = useState<readonly KanbanStagedAttachment[]>([]);
@@ -186,12 +192,16 @@ export function KanbanPreviewDrawer({
   const loadError = Option.getOrUndefined(threadState.error);
   const isLoading =
     !projection && (threadState.status === "synchronizing" || threadState.status === "empty");
+  const queueWorkflow = projection ? deriveThreadQueueWorkflowState(projection) : null;
+  const queuedRuns = queueWorkflow?.queuedRuns ?? [];
+  const activeRunId = queueWorkflow?.activeRun?.id ?? null;
 
-  const handleSendReply = async () => {
+  const handleSendReply = async (mode: "auto" | "queue" = "auto") => {
     const text = replyText.trim();
     const staged = replyAttachments;
     if ((!text && staged.length === 0) || sending) return;
     setSending(true);
+    setReplyText("");
     try {
       const uploadedAttachments = await uploadKanbanAttachmentsForTurn(environmentId, staged);
       const result = await startThreadTurn({
@@ -207,17 +217,18 @@ export function KanbanPreviewDrawer({
           ...(selectedModel ? { modelSelection: selectedModel } : {}),
           runtimeMode: item.thread.runtimeMode ?? DEFAULT_RUNTIME_MODE,
           interactionMode: item.thread.interactionMode ?? DEFAULT_INTERACTION_MODE,
-          dispatchMode: "queue",
+          dispatchMode: mode,
         },
       });
       if (result._tag === "Failure") {
+        setReplyText(text);
+        const err = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
           title: "发送失败",
-          description: "请点右上角「进主窗口」查看该线程状态后重试",
+          description: err instanceof Error ? err.message : "请稍后重试",
         });
       } else {
-        setReplyText("");
         for (const att of staged) {
           if (att.type === "image" && att.previewUrl.startsWith("blob:")) {
             URL.revokeObjectURL(att.previewUrl);
@@ -227,6 +238,7 @@ export function KanbanPreviewDrawer({
         setReplyAttachments([]);
       }
     } catch (err) {
+      setReplyText(text);
       toastManager.add({
         type: "error",
         title: "附件上传或发送失败",
@@ -235,6 +247,21 @@ export function KanbanPreviewDrawer({
     } finally {
       setSending(false);
     }
+  };
+
+  const handlePromoteQueued = async (runId: RunId) => {
+    if (queueWorkflow?.canSendNow) {
+      await resumeThreadQueue({ environmentId, input: { threadId, runId } });
+    } else if (queueWorkflow?.canPromoteToSteer && activeRunId) {
+      await promoteQueuedRun({
+        environmentId,
+        input: { threadId, queuedRunId: runId, targetRunId: activeRunId },
+      });
+    }
+  };
+
+  const handleCancelQueued = async (runId: RunId) => {
+    await cancelQueuedRun({ environmentId, input: { threadId, runId } });
   };
 
   const handleStopRun = async () => {
@@ -474,6 +501,60 @@ export function KanbanPreviewDrawer({
           }}
           className="shrink-0 border-t border-border/55 bg-card px-6 py-3.5"
         >
+          {queuedRuns.length > 0 ? (
+            <div className="mb-2.5 flex flex-col gap-1.5 rounded-xl border border-border/65 bg-muted/25 px-3 py-2">
+              <div className="flex items-center justify-between text-2xs font-medium text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-1.5 rounded-full bg-info" />
+                  {`排队待发 · ${queuedRuns.length} 条`}
+                </span>
+              </div>
+              <div className="flex flex-col gap-1">
+                {queuedRuns.map((entry) => {
+                  const canPromote =
+                    queueWorkflow?.canSendNow === true ||
+                    (queueWorkflow?.canPromoteToSteer === true &&
+                      !entry.stopBlocksPromotion &&
+                      (!entry.startsOwnTurn || queueWorkflow.promoteSkipsCompaction === true));
+                  return (
+                    <div
+                      key={entry.run.id}
+                      className="flex items-center justify-between gap-2 rounded-lg bg-background/80 px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-foreground">
+                        {entry.text ||
+                          (entry.attachments.length > 0
+                            ? `[${entry.attachments.length} 个附件]`
+                            : "(待发消息)")}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {canPromote ? (
+                          <button
+                            type="button"
+                            aria-label="立刻插队发送"
+                            onClick={() => void handlePromoteQueued(entry.run.id)}
+                            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-muted"
+                          >
+                            <ArrowUpIcon className="size-3" />
+                            {"立刻发"}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          aria-label="取消排队消息"
+                          onClick={() => void handleCancelQueued(entry.run.id)}
+                          className="rounded-md p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           <div
             className={cn(
               "flex flex-col gap-2.5 rounded-xl border bg-background px-3.5 py-2.5 transition-all focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/15",
@@ -503,10 +584,12 @@ export function KanbanPreviewDrawer({
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  void handleSendReply();
+                  void handleSendReply("auto");
                 }
               }}
-              placeholder="输入回复，可粘贴图片或文件…"
+              placeholder={
+                item.isWorking ? "思考中也可继续输入，回车即追问或排队…" : "输入回复，可粘贴图片或文件…"
+              }
               className="min-h-10 max-h-32 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
             />
 
@@ -534,13 +617,23 @@ export function KanbanPreviewDrawer({
                     {"停止"}
                   </Button>
                 ) : null}
+                {item.isWorking ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={(!replyText.trim() && replyAttachments.length === 0) || sending}
+                    onClick={() => void handleSendReply("queue")}
+                  >
+                    {"排队"}
+                  </Button>
+                ) : null}
                 <Button
                   size="xs"
                   disabled={(!replyText.trim() && replyAttachments.length === 0) || sending}
-                  onClick={() => void handleSendReply()}
+                  onClick={() => void handleSendReply("auto")}
                 >
                   <SendHorizontalIcon className="size-3.5" />
-                  {sending ? (replyAttachments.length > 0 ? "上传发送中" : "发送中") : "发送"}
+                  {sending ? (replyAttachments.length > 0 ? "上传中" : "发送中") : "发送"}
                 </Button>
               </div>
             </div>
