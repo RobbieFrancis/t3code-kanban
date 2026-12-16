@@ -122,7 +122,10 @@ export function KanbanPreviewDrawer({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape and Alt+Arrow modal shortcuts on window while mounted
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isEditingTitle) return;
+      if (isEditingTitle || event.defaultPrevented) return;
+      if (document.querySelector("[data-model-picker-content], [data-model-picker-option-menu]")) {
+        return;
+      }
       if (event.key === "Escape") {
         onClose();
       } else if (event.altKey && event.key === "ArrowLeft" && onPrev) {
@@ -244,15 +247,15 @@ export function KanbanPreviewDrawer({
       aria-modal="true"
       aria-label={item.thread.title || "线程预览"}
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-3 backdrop-blur-md sm:p-6"
     >
       <ThreadVisitWatermark threadRef={scopeThreadRef(environmentId, threadId)} />
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-2xl"
+        className="flex h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border/65 bg-card shadow-2xl ring-1 ring-border/25"
       >
         {/* Refined Header */}
-        <div className="flex shrink-0 flex-col gap-2 border-b border-border/70 bg-card px-5 py-3.5">
+        <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/55 bg-card px-6 py-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-2xs text-muted-foreground">
               <span
@@ -296,30 +299,25 @@ export function KanbanPreviewDrawer({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             {isEditingTitle ? (
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <input
-                  autoFocus
-                  dir="auto"
-                  aria-label="编辑对话名称"
-                  defaultValue={item.thread.title}
-                  onFocus={(e) => e.currentTarget.select()}
-                  onBlur={(e) => commitTitleEdit(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      commitTitleEdit(e.currentTarget.value);
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      cancelTitleEdit();
-                    }
-                  }}
-                  className="min-w-0 flex-1 rounded-md border border-primary/60 bg-background px-2 py-0.5 text-base font-semibold tracking-tight text-foreground outline-none ring-1 ring-inset ring-primary/30"
-                />
-                <span className="shrink-0 text-2xs text-muted-foreground">
-                  {"Enter 保存 · Esc 取消"}
-                </span>
-              </div>
+              <input
+                autoFocus
+                dir="auto"
+                aria-label="编辑对话名称"
+                defaultValue={item.thread.title}
+                onFocus={(e) => e.currentTarget.select()}
+                onBlur={(e) => commitTitleEdit(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    commitTitleEdit(e.currentTarget.value);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cancelTitleEdit();
+                  }
+                }}
+                className="min-w-0 flex-1 rounded-md border border-primary/60 bg-background px-2 py-0.5 text-base font-semibold tracking-tight text-foreground outline-none ring-1 ring-inset ring-primary/30"
+              />
             ) : (
               <div className="group/modal-title flex min-w-0 flex-1 items-center gap-1.5">
                 <h2
@@ -335,7 +333,7 @@ export function KanbanPreviewDrawer({
                   type="button"
                   aria-label="重命名对话"
                   onClick={startTitleEdit}
-                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground"
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/45 transition-all hover:bg-muted hover:text-foreground group-hover/modal-title:text-muted-foreground"
                 >
                   <PencilIcon className="size-3.5" />
                 </button>
@@ -383,7 +381,7 @@ export function KanbanPreviewDrawer({
               {item.needsInput ? (
                 <span className="inline-flex items-center gap-1 rounded-md bg-warning/12 px-2 py-0.5 font-medium text-warning">
                   <AlertTriangleIcon className="size-3" />
-                  {"等待确认：点右上角「进主窗口」处理交互弹窗，或直接下方回复"}
+                  {"等待确认"}
                 </span>
               ) : null}
               {item.isError ? (
@@ -448,9 +446,8 @@ export function KanbanPreviewDrawer({
               {() => null}
             </ReadOnlyThreadTimeline>
           ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-1.5 text-xs text-muted-foreground">
-              <span>{"暂无可显示的对话记录"}</span>
-              <span className="text-2xs opacity-75">{"可以直接在下方发消息开始推进"}</span>
+            <div className="flex flex-1 items-center justify-center text-xs text-muted-foreground/75">
+              <span>{"暂无对话记录"}</span>
             </div>
           )}
         </div>
@@ -475,14 +472,14 @@ export function KanbanPreviewDrawer({
             setDragOverReply(false);
             void addReplyFiles(files);
           }}
-          className="shrink-0 border-t border-border/70 bg-card px-5 py-3"
+          className="shrink-0 border-t border-border/55 bg-card px-6 py-3.5"
         >
           <div
             className={cn(
-              "flex flex-col gap-2 rounded-xl border bg-background px-3 py-2.5 transition-all focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/15",
+              "flex flex-col gap-2.5 rounded-xl border bg-background px-3.5 py-2.5 transition-all focus-within:border-ring focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/15",
               dragOverReply
                 ? "border-primary bg-primary/5 ring-2 ring-inset ring-primary/30"
-                : "border-border",
+                : "border-border/75",
             )}
           >
             {replyAttachments.length > 0 ? (
@@ -509,8 +506,8 @@ export function KanbanPreviewDrawer({
                   void handleSendReply();
                 }
               }}
-              placeholder="直接回复，支持 Cmd+V 粘贴截图/文件或拖拽进来（Enter 发送，Shift+Enter 换行）…"
-              className="min-h-10 max-h-32 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/75"
+              placeholder="输入回复，可粘贴图片或文件…"
+              className="min-h-10 max-h-32 w-full resize-none bg-transparent text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/65"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -547,11 +544,6 @@ export function KanbanPreviewDrawer({
                 </Button>
               </div>
             </div>
-          </div>
-
-          <div className="mt-1.5 flex items-center justify-between px-0.5 text-2xs text-muted-foreground/80">
-            <span>{"Esc 关闭 · Alt+←/→ 切换上下条 · 可随时切模型与思考深度"}</span>
-            <span>{"查看 Diff / 终端 / 审批弹窗点右上角「进主窗口」"}</span>
           </div>
         </div>
       </div>

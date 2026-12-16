@@ -1019,22 +1019,22 @@ export function KanbanPage() {
           if (!isEditing) openThread(item.thread);
         }}
         className={cn(
-          "group relative cursor-pointer rounded-xl border bg-card px-3 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-border hover:shadow-xs",
+          "group relative cursor-pointer rounded-xl border bg-card px-3.5 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all duration-150 hover:border-border/90 hover:shadow-sm",
           isSelected
             ? "border-primary bg-primary/5 ring-1 ring-primary"
             : item.isError
-              ? "border-border/70 border-l-2 border-l-destructive"
+              ? "border-border/55 border-l-2 border-l-destructive"
               : item.needsInput
-                ? "border-border/70 border-l-2 border-l-warning"
+                ? "border-border/55 border-l-2 border-l-warning"
                 : item.isWorking
-                  ? "border-border/70 border-l-2 border-l-info"
+                  ? "border-border/55 border-l-2 border-l-info"
                   : hasGreenDoneCheck
-                    ? "border-border/70 border-l-2 border-l-success"
-                    : "border-border/65",
+                    ? "border-border/55 border-l-2 border-l-success"
+                    : "border-border/55",
         )}
       >
         <div
-          className="absolute top-2 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-border/80 bg-popover/95 p-0.5 shadow-sm backdrop-blur-xs group-hover:flex"
+          className="absolute top-2 right-2 z-10 hidden items-center gap-0.5 rounded-lg border border-border/70 bg-popover/95 p-0.5 shadow-md ring-1 ring-border/30 backdrop-blur-xs group-hover:flex"
           onClick={(e) => e.stopPropagation()}
         >
           <button
@@ -1326,7 +1326,7 @@ export function KanbanPage() {
         </div>
       </WorkspacePageHeader>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-4 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-background/90 px-4 py-2 backdrop-blur-xs">
         <div className="flex flex-wrap items-center gap-1.5">
           <div className="inline-flex rounded-lg bg-muted/55 p-0.5 text-2xs">
             {(
@@ -1520,7 +1520,7 @@ export function KanbanPage() {
         {prefs.view === "board" ? (
           <div
             className={cn(
-              "grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-3.5 overflow-x-auto p-3.5",
+              "grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 overflow-x-auto p-4",
               prefs.showTodoColumn ? "md:grid-cols-2 xl:grid-cols-4" : "md:grid-cols-3",
             )}
           >
@@ -1678,11 +1678,8 @@ export function KanbanPage() {
                   })}
 
                   {totalVisibleTodoCount === 0 ? (
-                    <div className="flex flex-1 flex-col items-center justify-center gap-2 py-12 text-center text-xs text-muted-foreground">
-                      <span>{"还没有排队待办"}</span>
-                      <span className="text-2xs opacity-70">
-                        {"点右上角「+ 新建任务」加入队列，或拖到「正在处理」直接交给 AI"}
-                      </span>
+                    <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                      <span>{"暂无待处理"}</span>
                     </div>
                   ) : null}
                 </div>
@@ -1714,8 +1711,8 @@ export function KanbanPage() {
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
                 {runningItems.map(renderThreadCard)}
                 {runningItems.length === 0 ? (
-                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/80">
-                    {"当前无运行中线程（把待处理拖进来即可启动）"}
+                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                    {"暂无进行中任务"}
                   </div>
                 ) : null}
               </div>
@@ -1748,11 +1745,8 @@ export function KanbanPage() {
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
                 {confirmItems.map(renderThreadCard)}
                 {confirmItems.length === 0 ? (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-1 py-12 text-center text-xs text-muted-foreground/80">
-                    <span>{"全部确认完毕，零积压"}</span>
-                    <span className="text-2xs opacity-70">
-                      {"AI 新跑完的任务会带绿勾出现在这里"}
-                    </span>
+                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                    {"全部已确认"}
                   </div>
                 ) : null}
               </div>
@@ -1815,15 +1809,8 @@ export function KanbanPage() {
               <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
                 {col4Items.map(renderThreadCard)}
                 {col4Items.length === 0 ? (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-1 py-12 text-center text-xs text-muted-foreground/80">
-                    <span>
-                      {col4Mode === "viewed" ? "没有已看过的留存线程" : "近 7 天暂无已归档线程"}
-                    </span>
-                    <span className="text-2xs opacity-70">
-                      {col4Mode === "viewed"
-                        ? "看完「待我确认」后会自动移到这里，可继续跟进或归档"
-                        : "点击卡片「归档」后可在这里随时恢复"}
-                    </span>
+                  <div className="flex flex-1 items-center justify-center py-12 text-xs text-muted-foreground/70">
+                    <span>{col4Mode === "viewed" ? "暂无留存对话" : "近 7 天暂无归档"}</span>
                   </div>
                 ) : null}
               </div>

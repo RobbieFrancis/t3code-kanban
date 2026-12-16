@@ -82,6 +82,10 @@ export function KanbanNewTaskModal({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape shortcut on window while modal is mounted
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (document.querySelector("[data-model-picker-content], [data-model-picker-option-menu]")) {
+        return;
+      }
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
@@ -152,7 +156,7 @@ export function KanbanNewTaskModal({
       aria-modal="true"
       aria-label="新建任务"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-md"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -175,12 +179,12 @@ export function KanbanNewTaskModal({
           void addFiles(files);
         }}
         className={cn(
-          "flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border bg-card shadow-2xl transition-all",
-          dragOver ? "border-primary ring-2 ring-primary/30" : "border-border",
+          "flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border bg-card shadow-2xl ring-1 ring-border/25 transition-all",
+          dragOver ? "border-primary ring-2 ring-primary/30" : "border-border/65",
         )}
       >
         {/* Top bar */}
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-5 py-3">
+        <div className="flex items-center justify-between gap-2 border-b border-border/55 px-6 py-3.5">
           <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
             <span>{"新建任务"}</span>
             {dragOver ? (
@@ -195,7 +199,7 @@ export function KanbanNewTaskModal({
         </div>
 
         {/* Main editor surface */}
-        <div className="flex flex-col gap-3 px-5 py-4">
+        <div className="flex flex-col gap-3.5 px-6 py-5">
           <input
             type="text"
             autoFocus
@@ -214,8 +218,8 @@ export function KanbanNewTaskModal({
                 handleLaunch();
               }
             }}
-            placeholder="任务标题（例如：排查接口报错、整理方案、优化交互…）"
-            className="w-full bg-transparent text-base font-semibold text-foreground outline-none placeholder:text-muted-foreground/60"
+            placeholder="任务标题…"
+            className="w-full bg-transparent text-base font-semibold tracking-tight text-foreground outline-none placeholder:text-muted-foreground/55"
           />
 
           <textarea
@@ -235,8 +239,8 @@ export function KanbanNewTaskModal({
                 handleLaunch();
               }
             }}
-            placeholder="补充详细要求，支持 Cmd+V 粘贴截图/文件或拖拽进来（Enter 立即创建，Shift+Enter 换行）…"
-            className="min-h-24 w-full resize-none rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-ring focus:bg-background"
+            placeholder="补充细节，支持粘贴截图或拖入文件…"
+            className="min-h-24 w-full resize-none rounded-xl border border-border/65 bg-muted/20 px-3.5 py-2.5 text-xs leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground/65 focus:border-ring focus:bg-background"
           />
 
           {attachments.length > 0 ? (
@@ -296,21 +300,13 @@ export function KanbanNewTaskModal({
         </div>
 
         {/* Footer actions */}
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-5 py-3">
-          <div className="flex items-center gap-2">
-            <KanbanAttachButton
-              label="图片 / 文件"
-              onFilesSelected={(files) => void addFiles(files)}
-            />
-            <span className="hidden text-2xs text-muted-foreground sm:inline">
-              {"Enter 立即交给 AI · Shift+Enter 换行"}
-            </span>
-          </div>
+        <div className="flex items-center justify-between gap-2 border-t border-border/55 bg-muted/15 px-6 py-3.5">
+          <KanbanAttachButton label="附件" onFilesSelected={(files) => void addFiles(files)} />
 
           <div className="flex items-center gap-2">
             <Button size="xs" variant="outline" disabled={!canSubmit} onClick={handleQueue}>
               <ListPlusIcon className="size-3.5" />
-              {"加入待处理队列"}
+              {"加入待处理"}
             </Button>
             <Button size="xs" disabled={!canSubmit} onClick={handleLaunch}>
               <SendHorizontalIcon className="size-3.5" />
