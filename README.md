@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/hero-board.png" width="100%" alt="T3 Code Kanban 4-column attention board: Todo, Running with live elapsed timers, Needs Review with native green checkmark and Mark all read, and Viewed/Archived" />
+  <img src="./assets/hero-board-en.png" width="100%" alt="T3 Code Kanban 4-column attention board: Todo, Running with live elapsed timers, Needs Review with native green checkmark and Mark all read, and Viewed/Archived" />
 </p>
 
 When you run 5–15 AI agents in parallel across projects and machines, a flat sidebar turns into noise. You stop seeing what is still running, what just finished waiting for your review, and what you have already checked.
@@ -54,7 +54,7 @@ Need zero distractions? Click **Focus** in the top bar to switch to a spacious 2
 - **Bilingual UI & silent update badge.** Automatically follows T3's English or Chinese locale, and silently checks GitHub Releases once every 24h so you get a subtle, dismissible top-bar badge with a one-click copy update command when a new build drops.
 
 <p align="center">
-  <img src="./assets/hero-modal.png" width="100%" alt="Centered native T3 thread modal with Git Diff split pane, draggable divider, remaining review counter, Plan/Full toggles, voice input, and quick reply" />
+  <img src="./assets/hero-modal-en.png" width="100%" alt="Centered native T3 thread modal with Git Diff split pane, draggable divider, remaining review counter, Plan/Full toggles, voice input, and quick reply" />
 </p>
 
 ---
@@ -73,7 +73,7 @@ Then load it inside T3 Code:
 
 1. Open **View → Use Custom Frontend…** (`视图 → 使用自定义前端…`) in the top menu bar.
 2. Pick the unzipped `dist` folder containing `index.html` (default: `~/.t3code-kanban/dist`) and click **Trust & Use**.
-3. Open **活动看板** in the sidebar.
+3. Open **Kanban** in the bottom sidebar utility bar (or the top Kanban entry in the sidebar).
 
 ### Updating to the latest release
 
@@ -133,8 +133,10 @@ Nothing permanent.
 
 ---
 
-## Author & License
+## Author, Disclaimer & License
 
 Built by **会飞的三十 ([fingerless-527](https://github.com/fingerless-527))** — a non-coder from traditional business building calm, daily-driven AI tools & workflows.
 
-Released under the [MIT License](LICENSE). Built on top of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) (MIT).
+> **Unofficial community project:** This is an independent, unofficial custom frontend extension and is not affiliated with, sponsored by, or endorsed by T3 Tools, Inc. "T3 Code" is a trademark of T3 Tools, Inc.
+
+Released under the [MIT License](LICENSE) (see [NOTICE](NOTICE)). Built on top of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) (MIT).

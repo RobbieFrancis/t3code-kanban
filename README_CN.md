@@ -131,8 +131,10 @@ cd t3code-kanban
 
 ---
 
-## 作者与开源协议
+## 作者、免责声明与开源协议
 
 由 **会飞的三十（[fingerless-527](https://github.com/fingerless-527)）** 维护——平时在传统行业带业务，不手写代码，但习惯用 AI 亲手造自己每天真要用的小工具。
 
-基于 [MIT License](LICENSE) 开源，核心框架基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code)（MIT）。
+> **非官方社区项目声明**：本项目为独立的非官方自定义前端扩展，与 T3 Tools, Inc. 无任何隶属、赞助或官方背书关系。“T3 Code” 为 T3 Tools, Inc. 的商标。
+
+基于 [MIT License](LICENSE) 开源（详见 [NOTICE](NOTICE)），核心框架基于 [pingdotgg/t3code](https://github.com/pingdotgg/t3code)（MIT）。
