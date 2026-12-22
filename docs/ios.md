@@ -49,8 +49,8 @@ with no codes to scan.
    `t3 connect`. The desktop app also reaches computers in other ways, such as SSH; those appear here
    only once T3 Connect is on.
 2. In the app, open **Settings > T3 Account**, enter the email address of the same account and type in the
-   code it sends you. Use the email even if you normally sign in with Google, GitHub, Apple or Microsoft:
-   those buttons only work in the official app, because T3 Tools has not registered this one.
+   code it sends you. This also works if you normally sign in with Google, GitHub, Apple or Microsoft. The
+   app leaves those buttons out because T3's sign-in service only accepts them from apps it has registered.
 
 This uses T3 Tools' own service and the public settings they provide for source builds. A free account
 holds three computers.
