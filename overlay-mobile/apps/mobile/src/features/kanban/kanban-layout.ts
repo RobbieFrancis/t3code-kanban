@@ -39,6 +39,16 @@ export interface BoardLayoutInput {
   readonly dockHeight: number;
 }
 
+/**
+ * The Duo's side bar holds the board's buttons, so a title would have the strip above the board to
+ * itself. Elsewhere the buttons are in that strip and it stays.
+ */
+export function boardHidesTitle(
+  metrics: { readonly verticalBarEdge: "none" | "left" | "right" } | null,
+): boolean {
+  return metrics !== null && metrics.verticalBarEdge !== "none";
+}
+
 export const BOARD_MARGIN = 16;
 export const BOARD_GAP = 12;
 const MIN_COLUMN_WIDTH = 188;

@@ -82,6 +82,9 @@ Settings app and pair again. Addresses on Tailscale don't need it.
   <img src="../assets/ios-duo-cover.png" width="32%" alt="Closed: the Needs review column on the cover display" />
 </p>
 
+On the Duo the board has no title, because its buttons are in the side bar and the columns can use the
+space. If a computer drops out, a label at the bottom of the board says so; tap it for your environments.
+
 Nothing is placed across the fold. Closing the Duo with a thread open carries on with that thread on
 the cover display, and opening it puts the thread back beside the board.
 

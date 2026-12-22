@@ -75,6 +75,21 @@ index 21768cc7..d5727834 100644
  
 -export default config;
 +export default withKanbanIdentity(config);
+diff --git a/apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift b/apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift
+index b94654c5..e0614d0d 100644
+--- a/apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift
++++ b/apps/mobile/modules/t3-native-controls/ios/T3NativeControlsModule.swift
+@@ -59,6 +59,10 @@ public final class T3NativeControlsModule: Module {
+       ViewName("ScrollEdgeBleed")
+     }
+ 
++    View(KanbanQuietNavigationBarView.self) {
++      ViewName("KanbanQuietNavigationBar")
++    }
++
+     AsyncFunction("generateDpopKey") { T3DpopKeys.generate() }
+ 
+     AsyncFunction("dpopKeyMatches") { (privateKey: Data, publicKey: Data) in
 diff --git a/apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift b/apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift
 index 53f628f1..47b8a5bd 100644
 --- a/apps/mobile/modules/t3-native-controls/ios/T3SidebarTabBarView.swift
@@ -464,6 +479,22 @@ index d7b0529c..2a462bca 100644
        </ScreenScrollView>
      </View>
    );
+diff --git a/apps/mobile/src/features/home/WorkspaceConnectionTitle.tsx b/apps/mobile/src/features/home/WorkspaceConnectionTitle.tsx
+index 66e1184e..173c1678 100644
+--- a/apps/mobile/src/features/home/WorkspaceConnectionTitle.tsx
++++ b/apps/mobile/src/features/home/WorkspaceConnectionTitle.tsx
+@@ -101,6 +101,11 @@ function StatusFadeIn(props: {
+   );
+ }
+ 
++/** Whether there is a status to show now, for a screen that has no title to show it in. */
++export function useHasWorkspaceConnectionStatus(): boolean {
++  return use(ConnectionStatusContext) !== null;
++}
++
+ export function WorkspaceConnectionTitle(props: {
+   readonly brand: ReactNode;
+   readonly onPress?: () => void;
 diff --git a/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx b/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx
 index e873e0e6..8698e7e0 100644
 --- a/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx
@@ -555,18 +586,19 @@ index ba779e1e..6d3765a9 100644
    return {
      visible: panes.primarySidebarVisible,
 diff --git a/apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx b/apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx
-index 45c7e147..8b4a2062 100644
+index 45c7e147..2e1051ac 100644
 --- a/apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx
 +++ b/apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx
-@@ -32,6 +32,7 @@ import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
+@@ -32,6 +32,8 @@ import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
  import { useAdaptiveWorkspaceLayout } from "../AdaptiveWorkspaceLayout";
  import { PullRequestsScreen } from "../../pull-requests/PullRequestsScreen";
  import { IssuesScreen } from "../../issues/IssuesScreen";
 +import { KanbanBoardScreen } from "../../kanban/KanbanBoardScreen";
++import { boardHidesTitle } from "../../kanban/kanban-layout";
  import {
    WorkspaceTabsContext,
    WorkspaceTabsProvider,
-@@ -76,7 +77,7 @@ function WorkspaceRootTitle(props: {
+@@ -76,7 +78,7 @@ function WorkspaceRootTitle(props: {
              <SharedSlotTitle tab={state.selectedTab} />
            ) : (
              <CompactBrandTitle
@@ -575,18 +607,50 @@ index 45c7e147..8b4a2062 100644
                fit
              />
            )
-@@ -181,7 +182,9 @@ function WorkspaceRootContent() {
+@@ -116,6 +118,11 @@ function WorkspaceRootContent() {
+   const { state } = workspace;
+   // Settings is a workspace tab too; its list takes the place of the selected tab's.
+   const settingsOpen = workspace.settingsOpen;
++  const untitledBoard =
++    !settingsOpen &&
++    enabled.length > 0 &&
++    state.selectedTab === "board" &&
++    boardHidesTitle(nativeMetrics);
+   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
+   const renderHeaderTitle = () => (
+     <WorkspaceRootTitle
+@@ -163,11 +170,13 @@ function WorkspaceRootContent() {
+             enabled.length,
+           ]}
+           options={{
+-            title: settingsOpen
+-              ? gt`Settings`
+-              : enabled.length
+-                ? m(TAB_TITLES[state.selectedTab])
+-                : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`,
++            title: untitledBoard
++              ? ""
++              : settingsOpen
++                ? gt`Settings`
++                : enabled.length
++                  ? m(TAB_TITLES[state.selectedTab])
++                  : gt({ context: "screen title when every navigation tab is hidden" })`Navigation`,
+             headerShown: true,
+             headerTransparent: NATIVE_LIQUID_GLASS_SUPPORTED,
+             headerStyle: NATIVE_LIQUID_GLASS_SUPPORTED
+@@ -181,7 +190,10 @@ function WorkspaceRootContent() {
              // Beside a detail column the tab bar names the tab and the detail header the page,
              // so the sidebar keeps the brand.
              headerTitle:
 -              sidebarNavigation || (!settingsOpen && workspaceUsesColumns(state.selectedTab))
-+              sidebarNavigation ||
-+              (!settingsOpen &&
-+                (state.selectedTab === "board" || workspaceUsesColumns(state.selectedTab)))
++              !untitledBoard &&
++              (sidebarNavigation ||
++                (!settingsOpen &&
++                  (state.selectedTab === "board" || workspaceUsesColumns(state.selectedTab))))
                  ? renderHeaderTitle
                  : undefined,
            }}
-@@ -192,6 +195,8 @@ function WorkspaceRootContent() {
+@@ -192,6 +204,8 @@ function WorkspaceRootContent() {
              <WorkspaceSettingsList />
            ) : enabled.length === 0 ? (
              <WorkspaceNoTabs />
@@ -595,7 +659,7 @@ index 45c7e147..8b4a2062 100644
            ) : state.selectedTab === "threads" ? (
              <HomeRouteScreen />
            ) : state.selectedTab === "pullRequests" ? (
-@@ -212,7 +217,9 @@ function WorkspaceRootContent() {
+@@ -212,7 +226,9 @@ function WorkspaceRootContent() {
            workspaceUsesColumns(state.selectedTab) ? (
            <WorkspaceToolbar sidebar={sidebarNavigation} onNewTask={startNewTask} />
          ) : (

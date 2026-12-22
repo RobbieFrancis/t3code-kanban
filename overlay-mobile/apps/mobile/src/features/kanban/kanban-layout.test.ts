@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveBoardPlacement, type BoardLayoutInput, type Rect } from "./kanban-layout";
+import {
+  boardHidesTitle,
+  deriveBoardPlacement,
+  type BoardLayoutInput,
+  type Rect,
+} from "./kanban-layout";
 
 // iPhone Duo in points: 466 x 678 closed, 669 x 951 open.
 const DUO_UPRIGHT = { width: 669, height: 951, top: 110 };
@@ -124,5 +129,13 @@ describe("deriveBoardPlacement", () => {
   it("ignores a fold that would leave a sliver", () => {
     const edge = { x: 100, y: 0, width: 40, height: 669 };
     expect(place({ ...DUO_SIDEWAYS, folds: [edge] }).pose).toBe("flat");
+  });
+});
+
+describe("boardHidesTitle", () => {
+  it("drops the title only where a side bar holds the buttons", () => {
+    expect(boardHidesTitle({ verticalBarEdge: "right" })).toBe(true);
+    expect(boardHidesTitle({ verticalBarEdge: "none" })).toBe(false);
+    expect(boardHidesTitle(null)).toBe(false);
   });
 });

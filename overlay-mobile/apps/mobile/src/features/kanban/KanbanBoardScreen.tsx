@@ -21,6 +21,7 @@ import {
 } from "../../native/native-layout-metrics";
 import { rootStackState } from "../../lib/root-stack-reset";
 import { useNowMinuteMs } from "../../lib/clock";
+import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { useProjects } from "../../state/entities";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
@@ -41,6 +42,10 @@ import { useAtomValueWhileVisible, useHomeRouteVisible } from "../home/home-rout
 import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/homeThreadList";
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
+import {
+  useHasWorkspaceConnectionStatus,
+  WorkspaceConnectionTitle,
+} from "../home/WorkspaceConnectionTitle";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { startOpeningDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
@@ -48,10 +53,16 @@ import {
   type WorkspaceDetail,
 } from "../layout/workspace/workspace-detail-selection";
 import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
+import { openSettings } from "../settings/settings-navigation";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { tk, useKanbanLang } from "./kanban-i18n";
 import { kanbanColumnAtom, publishKanbanCounts } from "./kanban-intents";
-import { deriveBoardPlacement, type BoardColumnId, type Rect } from "./kanban-layout";
+import {
+  boardHidesTitle,
+  deriveBoardPlacement,
+  type BoardColumnId,
+  type Rect,
+} from "./kanban-layout";
 import {
   buildKanbanCards,
   canMarkViewed,
@@ -64,11 +75,17 @@ import { KanbanCardView, type KanbanCardAction } from "./KanbanCardView";
 import { columnTitle, KanbanColumnView, type KanbanColumnAction } from "./KanbanColumnView";
 import { KanbanThreadPane, type KanbanThreadRef } from "./KanbanThreadPane";
 import { KanbanTodoCard } from "./KanbanTodoCard";
+import { QuietNavigationBar } from "./QuietNavigationBar";
 
 const SWITCHER_ORDER: ReadonlyArray<BoardColumnId> = ["todo", "running", "review", "done"];
 const SCOPE_KEY = "KanbanScope";
 const WIDE_LIST = 560;
 const SEARCH_ROW_HEIGHT = 60;
+/** Level with the side bar beside it, clear of the display's rounded corner. */
+const UNTITLED_TOP_GAP = 12;
+const NEXT_BUTTON_ROOM = 56;
+/** The empty bar still reaches down over the first cards, and would blur them. */
+const NO_TOP_BLUR = { top: "hidden", bottom: "hidden", left: "hidden", right: "hidden" } as const;
 
 function savedScope(): KanbanScope {
   const saved: unknown = Settings.get(SCOPE_KEY);
@@ -196,10 +213,13 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
   // ── Layout ────────────────────────────────────────────────────────────────────────────────
   const [selected, setSelected] = useState<KanbanThreadRef | null>(null);
   const selectedKey = refKey(selected);
-  const barInset = useBarInset();
-  const top = barInset + (searchOpen ? SEARCH_ROW_HEIGHT : 0);
   const column = useNativeColumnLayoutMetrics();
   const root = useNativeLayoutMetrics();
+  const barInset = useBarInset();
+  const untitled = root !== null && boardHidesTitle(root);
+  const boardTop = untitled ? root.safeArea.top + UNTITLED_TOP_GAP : barInset;
+  const top = boardTop + (searchOpen ? SEARCH_ROW_HEIGHT : 0);
+  const hasConnectionStatus = useHasWorkspaceConnectionStatus();
   const keyboardOpen = useKeyboardState((keyboard) => keyboard.isVisible);
   const [measured, setMeasured] = useState({ width: 0, height: 0 });
   // The tabs' own clearance is only this large where they float over the page.
@@ -475,7 +495,7 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
       }
     >
       <AppBar
-        title={tk(lang, "看板", "Board")}
+        title={untitled ? "" : tk(lang, "看板", "Board")}
         menus={[menu]}
         // Not the bar's own search: on the Duo that sits at the foot of the side bar, under the tabs.
         // As an action it shares one menu with the filter there, which a Live Activity leaves room for.
@@ -489,6 +509,7 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
         trailing={props.headerTrailing}
         hideBottomBorder
       />
+      {untitled ? <QuietNavigationBar /> : null}
       {measured.width === 0 ? null : !catalog.hasConnections && !catalog.isLoadingConnections ? (
         <View className="flex-1 justify-center">
           <EmptyState
@@ -506,7 +527,7 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
       ) : (
         <>
           {searchOpen ? (
-            <Placed rect={{ x: 0, y: barInset, width: measured.width, height: SEARCH_ROW_HEIGHT }}>
+            <Placed rect={{ x: 0, y: boardTop, width: measured.width, height: SEARCH_ROW_HEIGHT }}>
               <View
                 className="flex-1 flex-row items-center gap-1 self-center px-4"
                 style={{ width: Math.min(measured.width, 560) }}
@@ -526,60 +547,63 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
               </View>
             </Placed>
           ) : null}
-          {placement.board.kind === "columns"
-            ? placement.board.columns.map(({ id, rect }) => (
-                <Placed key={id} rect={rect}>
-                  {renderColumn(id, rect, true)}
-                </Placed>
-              ))
-            : null}
-          {single ? (
-            <Placed rect={single}>
-              <View className="flex-1 px-4">
-                <SegmentedControl
-                  className="pb-3 pt-1"
-                  role="tab"
-                  options={SWITCHER_ORDER.map((id) => ({
-                    value: id,
-                    label:
-                      counts[id] > 0 && (id === "review" || (id !== "done" && single.width >= 340))
-                        ? `${switcherLabel(id, lang)} ${counts[id]}`
-                        : switcherLabel(id, lang),
-                    accessibilityLabel: `${columnTitle(id, lang, archived)}, ${counts[id]}`,
-                  }))}
-                  selected={shownColumn}
-                  onSelect={setChosenColumn}
-                />
-                {singleAction && shownColumn !== "todo" ? (
-                  <View className="flex-row justify-end pb-2">
-                    <Button
-                      size="compact"
-                      tone="text"
-                      label={singleAction.label}
-                      icon={singleAction.icon}
-                      onPress={singleAction.onPress}
-                    />
-                  </View>
-                ) : null}
-                <View className="flex-1">{renderColumn(shownColumn, single, false)}</View>
-                {selected && next && !keyboardOpen ? (
-                  <View className="pt-2" style={{ paddingBottom: Math.max(bottomInset, 12) }}>
-                    <Button
-                      fullWidth
-                      tone="primary"
-                      icon="checkmark"
-                      label={tk(
-                        lang,
-                        `下一个（剩 ${review.length}）`,
-                        `Next to review (${review.length})`,
-                      )}
-                      onPress={goToNext}
-                    />
-                  </View>
-                ) : null}
-              </View>
-            </Placed>
-          ) : null}
+          <NativeScrollEdgeEffectsContext value={untitled ? NO_TOP_BLUR : undefined}>
+            {placement.board.kind === "columns"
+              ? placement.board.columns.map(({ id, rect }) => (
+                  <Placed key={id} rect={rect}>
+                    {renderColumn(id, rect, true)}
+                  </Placed>
+                ))
+              : null}
+            {single ? (
+              <Placed rect={single}>
+                <View className="flex-1 px-4">
+                  <SegmentedControl
+                    className="pb-3 pt-1"
+                    role="tab"
+                    options={SWITCHER_ORDER.map((id) => ({
+                      value: id,
+                      label:
+                        counts[id] > 0 &&
+                        (id === "review" || (id !== "done" && single.width >= 340))
+                          ? `${switcherLabel(id, lang)} ${counts[id]}`
+                          : switcherLabel(id, lang),
+                      accessibilityLabel: `${columnTitle(id, lang, archived)}, ${counts[id]}`,
+                    }))}
+                    selected={shownColumn}
+                    onSelect={setChosenColumn}
+                  />
+                  {singleAction && shownColumn !== "todo" ? (
+                    <View className="flex-row justify-end pb-2">
+                      <Button
+                        size="compact"
+                        tone="text"
+                        label={singleAction.label}
+                        icon={singleAction.icon}
+                        onPress={singleAction.onPress}
+                      />
+                    </View>
+                  ) : null}
+                  <View className="flex-1">{renderColumn(shownColumn, single, false)}</View>
+                  {selected && next && !keyboardOpen ? (
+                    <View className="pt-2" style={{ paddingBottom: Math.max(bottomInset, 12) }}>
+                      <Button
+                        fullWidth
+                        tone="primary"
+                        icon="checkmark"
+                        label={tk(
+                          lang,
+                          `下一个（剩 ${review.length}）`,
+                          `Next to review (${review.length})`,
+                        )}
+                        onPress={goToNext}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              </Placed>
+            ) : null}
+          </NativeScrollEdgeEffectsContext>
           {selected && placement.detail ? (
             <Placed rect={placement.detail}>
               <KanbanThreadPane
@@ -591,6 +615,30 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
           ) : null}
         </>
       )}
+      {untitled && hasConnectionStatus ? (
+        // The title shows this elsewhere. Over the board, so columns don't jump on each reconnect,
+        // but never over an open thread's composer or the Next to review button.
+        <View
+          pointerEvents="box-none"
+          className="absolute items-center justify-end px-4"
+          style={{
+            left: 0,
+            top: 0,
+            width: placement.detail && single ? single.width : measured.width,
+            height:
+              (placement.detail && single ? single.y + single.height : measured.height) -
+              Math.max(safeArea.bottom, 12) -
+              (selected && next ? NEXT_BUTTON_ROOM : 0),
+          }}
+        >
+          <View className="max-w-full rounded-full border border-border bg-card px-4 py-2">
+            <WorkspaceConnectionTitle
+              brand={null}
+              onPress={() => openSettings(navigation, "SettingsEnvironments")}
+            />
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }

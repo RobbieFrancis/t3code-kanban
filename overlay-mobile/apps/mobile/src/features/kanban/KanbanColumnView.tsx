@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import type { BoardColumnId } from "./kanban-layout";
 import { tk, type KanbanLang } from "./kanban-i18n";
 
@@ -107,8 +108,8 @@ export function KanbanColumnView<Item extends { readonly key: string }>(props: {
           ) : null}
         </View>
       ) : null}
-      {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- several columns share one bar and all start below it */}
       <LegendList
+        renderScrollComponent={NativeScrollView}
         // Its column count is fixed for the life of the list.
         key={props.cardsPerRow}
         data={props.items}
