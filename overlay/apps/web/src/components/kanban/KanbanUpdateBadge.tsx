@@ -5,7 +5,7 @@ import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { tk, useKanbanLang } from "./kanbanI18n";
 
-export const KANBAN_CURRENT_RELEASE = "v0.1.16-kanban.3";
+export const KANBAN_CURRENT_RELEASE = "v0.1.17-kanban.1";
 const REPO = "fingerless-527/t3code-kanban";
 const STORAGE_KEY = "t3.kanban.update-check.v1";
 const CHECK_INTERVAL_MS = 24 * 3_600_000;
