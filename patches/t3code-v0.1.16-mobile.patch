@@ -305,6 +305,112 @@ index 08ce436d..61e76750 100644
    plusminus: IconPlusMinus,
    "git.pull-request.closed": IconGitPullRequestClosed,
    "git.pull-request.draft": IconGitPullRequestDraft,
+diff --git a/apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx b/apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx
+index 9048b269..b78aceff 100644
+--- a/apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx
++++ b/apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx
+@@ -16,7 +16,7 @@ import {
+ import type { EnvironmentId } from "@t3tools/contracts";
+ import { useAtomValue } from "@effect/atom-react";
+ import { useEffect, useRef, useState } from "react";
+-import { Linking, Pressable, StyleSheet, View } from "react-native";
++import { Keyboard, Linking, Pressable, StyleSheet, View } from "react-native";
+ import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { cn } from "../../lib/cn";
+@@ -40,6 +40,21 @@ import { splitEnvironmentSections } from "./environmentSections";
+ import { leaveSettingsPage } from "../settings/settings-navigation";
+ import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
+ import { m } from "../../i18n/messages";
++import { isAppActive, subscribeAppActive } from "../../lib/appState";
++import { tk, useKanbanLang } from "../kanban/kanban-i18n";
++import { isLocalNetworkHost, retryPastLocalNetworkPrompt } from "../kanban/local-network-access";
++
++const pauseForPrompt = () => new Promise<void>((resolve) => setTimeout(resolve, 700));
++
++function untilAppActive(): Promise<void> {
++  if (isAppActive()) return Promise.resolve();
++  return new Promise((resolve) => {
++    const unsubscribe = subscribeAppActive(() => {
++      unsubscribe();
++      resolve();
++    });
++  });
++}
+ 
+ type ConnectionsNewRouteParams = {
+   readonly mode?: string;
+@@ -102,6 +117,8 @@ function PairingForm({
+   const [codeInput, setCodeInput] = useState(initialPairing.code);
+   const [isSubmitting, setIsSubmitting] = useState(false);
+   const [submitError, setSubmitError] = useState<string | null>(null);
++  const [networkBlocked, setNetworkBlocked] = useState(false);
++  const lang = useKanbanLang();
+   // The user's own edit or submit dismisses the dev auto-connect report.
+   const [ownAttempt, setOwnAttempt] = useState(false);
+   const autoConnect = autoConnectReport(
+@@ -134,6 +151,7 @@ function PairingForm({
+ 
+   const clearError = () => {
+     setSubmitError(null);
++    setNetworkBlocked(false);
+     setOwnAttempt(true);
+   };
+ 
+@@ -200,15 +218,34 @@ function PairingForm({
+   };
+ 
+   const handleSubmit = async () => {
++    // It would cover the error.
++    Keyboard.dismiss();
+     const pairingUrl = buildPairingUrl(hostInput, codeInput);
+     setOwnAttempt(true);
+     setSubmitError(null);
++    setNetworkBlocked(false);
+     setIsSubmitting(true);
+     onChangeConnectionPairingUrl(pairingUrl);
+-    const outcome = await onConnectPress(pairingUrl, routeFor);
++    const outcome = await retryPastLocalNetworkPrompt({
++      address: hostInput,
++      attempt: () => onConnectPress(pairingUrl, routeFor),
++      pause: pauseForPrompt,
++      untilActive: untilAppActive,
++      cancelled: () => !mountedRef.current,
++    });
+     if (!mountedRef.current) return;
+     setIsSubmitting(false);
+-    setSubmitError(outcome.error);
++    const blocked = outcome.unreachable === true && isLocalNetworkHost(hostInput);
++    setNetworkBlocked(blocked);
++    setSubmitError(
++      blocked
++        ? tk(
++            lang,
++            "无法连接到这台电脑。请在系统设置中为 Kanban 打开“本地网络”，并确认两台设备在同一 Wi-Fi 下。",
++            "Can't reach this computer. In Settings, make sure Local Network is on for Kanban, and that both devices are on the same Wi-Fi.",
++          )
++        : outcome.error,
++    );
+     if (!navigation.isFocused()) return;
+     void Haptics.notificationAsync(
+       outcome.ok
+@@ -323,6 +360,16 @@ function PairingForm({
+                   ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
+                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
+             </Text>
++            {networkBlocked ? (
++              <View className="flex-row px-2">
++                <Button
++                  tone="text"
++                  size="compact"
++                  label={gt`Open Settings`}
++                  onPress={() => void Linking.openSettings()}
++                />
++              </View>
++            ) : null}
+           </View>
+ 
+           {account === "signed-in" ? <T3ConnectSection /> : null}
 diff --git a/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx b/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx
 index e873e0e6..8698e7e0 100644
 --- a/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx
@@ -460,7 +566,7 @@ index 924eb100..97db9ef8 100644
      pullRequests: 0,
      issues: 0,
 diff --git a/apps/mobile/src/features/layout/workspace/WorkspaceToolbar.tsx b/apps/mobile/src/features/layout/workspace/WorkspaceToolbar.tsx
-index 99be0a7d..ca4bc7b4 100644
+index 99be0a7d..5794306f 100644
 --- a/apps/mobile/src/features/layout/workspace/WorkspaceToolbar.tsx
 +++ b/apps/mobile/src/features/layout/workspace/WorkspaceToolbar.tsx
 @@ -60,7 +60,11 @@ export function WorkspaceToolbar(props: {
@@ -476,6 +582,64 @@ index 99be0a7d..ca4bc7b4 100644
    );
    const { isTabActive: isListTabActive } = workspace;
    // A retained tab slot stays mounted while another is shown.
+@@ -178,6 +182,28 @@ export function WorkspaceToolbar(props: {
+       separateBackground
+     />
+   ) : null;
++  const listMenu = workspace.settingsOpen
++    ? settingsMenu
++    : selectedTab === "threads"
++      ? searchHistory.menu
++      : null;
++  // With the Board tab, the folded Duo's side bar has room for two of these once a Live Activity
++  // takes its share; a third slides under the tabs. So a list's menu takes search in.
++  const sharedMenu =
++    foldedSearch && !searchVisible && listMenu !== null ? (
++      <Toolbar.Menu
++        title={gt`More actions`}
++        accessibilityLabel={gt`More actions`}
++        icon="ellipsis"
++        separateBackground
++      >
++        <Toolbar.MenuAction icon="magnifyingglass" onPress={focusSearch}>
++          {searchLabel}
++        </Toolbar.MenuAction>
++        {createNativeHeaderMenu(listMenu)}
++      </Toolbar.Menu>
++    ) : null;
++  const foldedCompose = nativeToolbarCompose && !(searchVisible && listMenu !== null);
+   return (
+     <>
+       <NativeStackScreenOptions
+@@ -234,20 +260,18 @@ export function WorkspaceToolbar(props: {
+       {/* UIKit lays trailing items out from the edge inward. */}
+       {workspace.settingsOpen ? (
+         <Toolbar placement="right">
+-          {searchButton}
+-          {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
+-          {createNativeHeaderMenu(settingsMenu)}
+-          {nativeToolbarCompose ? composeButton : null}
++          {sharedMenu ?? searchButton}
++          {foldedCompose ? <Toolbar.Spacer width={8} /> : null}
++          {sharedMenu ? null : createNativeHeaderMenu(settingsMenu)}
++          {foldedCompose ? composeButton : null}
+           {headerComposeButton}
+         </Toolbar>
+       ) : (
+         <Toolbar placement="right">
+-          {searchButton}
+-          {nativeToolbarCompose && foldedSearch ? <Toolbar.Spacer width={8} /> : null}
+-          {selectedTab === "threads" && searchHistory.menu
+-            ? createNativeHeaderMenu(searchHistory.menu)
+-            : null}
+-          {nativeToolbarCompose ? composeButton : null}
++          {sharedMenu ?? searchButton}
++          {foldedCompose ? <Toolbar.Spacer width={8} /> : null}
++          {listMenu !== null && sharedMenu === null ? createNativeHeaderMenu(listMenu) : null}
++          {foldedCompose ? composeButton : null}
+           {headerComposeButton}
+           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
+             <Toolbar.Button
 diff --git a/apps/mobile/src/features/layout/workspace/navigation-tab-order.test.ts b/apps/mobile/src/features/layout/workspace/navigation-tab-order.test.ts
 index 53935958..b5dc34a4 100644
 --- a/apps/mobile/src/features/layout/workspace/navigation-tab-order.test.ts
@@ -646,3 +810,27 @@ index 8c815303..2ddffde1 100644
 +
 +/** The selected tab is one full page, such as the board: what it opens has no list beside it. */
 +export const WorkspacePageContext = createContext(false);
+diff --git a/apps/mobile/src/state/use-remote-environment-registry.ts b/apps/mobile/src/state/use-remote-environment-registry.ts
+index 5a55087e..086b2a4f 100644
+--- a/apps/mobile/src/state/use-remote-environment-registry.ts
++++ b/apps/mobile/src/state/use-remote-environment-registry.ts
+@@ -52,6 +52,8 @@ export interface PairingOutcome {
+   readonly ok: boolean;
+   /** Shown beside the pairing form; null when the failure got its own dialog. */
+   readonly error: string | null;
++  /** The request never got through, as when iOS keeps the app off the local network. */
++  readonly unreachable?: boolean;
+ }
+ 
+ /** Pairs with the environment behind a pairing link and saves it. */
+@@ -80,7 +82,9 @@ export async function pairEnvironment(
+     Dialog.alert(m(msg("Client not supported")), message);
+     return { ok: false, error: null };
+   }
+-  return { ok: false, error: message };
++  const unreachable =
++    error !== null && typeof error === "object" && "reason" in error && error.reason === "network";
++  return { ok: false, error: message, unreachable };
+ }
+ 
+ const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({

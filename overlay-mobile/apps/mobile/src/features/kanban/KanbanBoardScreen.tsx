@@ -14,7 +14,6 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SearchField } from "../../components/ui/SearchField";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { Toolbar } from "../../components/ui/Toolbar";
 import { useBarInset } from "../../components/ui/useBarInset";
 import {
   useNativeColumnLayoutMetrics,
@@ -478,16 +477,15 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
         title={tk(lang, "看板", "Board")}
         menus={[menu]}
         // Not the bar's own search: on the Duo that sits at the foot of the side bar, under the tabs.
-        trailing={[
-          <Toolbar.Button
-            key="search"
-            identifier="kanban-search"
-            icon="magnifyingglass"
-            accessibilityLabel={tk(lang, "搜索看板", "Search board")}
-            onPress={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-          />,
-          props.headerTrailing,
+        // As an action it shares one menu with the filter there, which a Live Activity leaves room for.
+        actions={[
+          {
+            icon: "magnifyingglass",
+            accessibilityLabel: tk(lang, "搜索看板", "Search board"),
+            onPress: () => (searchOpen ? closeSearch() : setSearchOpen(true)),
+          },
         ]}
+        trailing={props.headerTrailing}
         hideBottomBorder
       />
       {measured.width === 0 ? null : !catalog.hasConnections && !catalog.isLoadingConnections ? (

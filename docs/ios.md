@@ -42,6 +42,10 @@ On your computer, open **Sharing & access** in T3 Code or run `t3 pair`. In the 
 environment** and scan the code. The computer has to be reachable from the phone: the same network,
 or a VPN such as Tailscale.
 
+The first time, iOS asks whether Kanban may find devices on your local network. Choose **Allow**; the
+app then finishes pairing by itself. If you chose otherwise, turn on **Local Network** for Kanban in the
+Settings app and pair again. Addresses on Tailscale don't need it.
+
 ## The board on each screen
 
 | Screen | Board | With a thread open |
