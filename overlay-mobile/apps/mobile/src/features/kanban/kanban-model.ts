@@ -40,10 +40,9 @@ const ARCHIVE_WINDOW_MS = 7 * 24 * 3_600_000;
 export function threadStartedByAgent(
   thread: Pick<EnvironmentThreadShell, "id" | "workflowRun" | "source">,
 ): boolean {
-  const id = String(thread.id);
+  // Not `thread:project:`, which the web board also counts: people's own threads can have those IDs.
   return (
-    id.startsWith("thread:project:") ||
-    id.startsWith("thread:subagent:") ||
+    String(thread.id).startsWith("thread:subagent:") ||
     thread.workflowRun !== null ||
     thread.source?.createdBy === "agent"
   );

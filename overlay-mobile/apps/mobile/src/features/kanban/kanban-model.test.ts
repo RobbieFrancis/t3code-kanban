@@ -125,9 +125,13 @@ describe("triage", () => {
 });
 
 describe("filterKanbanCards", () => {
-  it("hides threads agents started unless asked", () => {
+  it("separates threads agents started from yours", () => {
     const cards = buildKanbanCards(
-      [thread("mine"), thread("theirs", { source: { createdBy: "agent" } })],
+      [
+        thread("mine"),
+        thread("thread:project:mine-too", { source: { createdBy: "user" } }),
+        thread("theirs", { source: { createdBy: "agent" } }),
+      ],
       NOW,
     );
     const ids = (scope: "human" | "agent" | "all") =>
@@ -140,9 +144,9 @@ describe("filterKanbanCards", () => {
       })
         .map((card) => card.thread.id)
         .sort();
-    expect(ids("human")).toEqual(["mine"]);
+    expect(ids("human")).toEqual(["mine", "thread:project:mine-too"]);
     expect(ids("agent")).toEqual(["theirs"]);
-    expect(ids("all")).toEqual(["mine", "theirs"]);
+    expect(ids("all")).toEqual(["mine", "theirs", "thread:project:mine-too"]);
   });
 });
 

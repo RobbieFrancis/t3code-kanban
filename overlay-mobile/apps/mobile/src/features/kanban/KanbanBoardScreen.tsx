@@ -72,7 +72,7 @@ const SEARCH_ROW_HEIGHT = 60;
 
 function savedScope(): KanbanScope {
   const saved: unknown = Settings.get(SCOPE_KEY);
-  return saved === "all" || saved === "agent" ? saved : "human";
+  return saved === "human" || saved === "agent" ? saved : "all";
 }
 
 function refKey(ref: KanbanThreadRef | null): string | null {
@@ -185,9 +185,8 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
   };
 
   // Unfiltered, so a search or a project filter doesn't change Siri's answer.
-  const totals = everyCard.filter((card) => !card.startedByAgent);
-  const reviewTotal = totals.filter((card) => card.column === "review").length;
-  const runningTotal = totals.filter((card) => card.column === "running").length;
+  const reviewTotal = everyCard.filter((card) => card.column === "review").length;
+  const runningTotal = everyCard.filter((card) => card.column === "running").length;
   const countsKnown = visible && !catalog.isLoadingConnections && !catalog.hasPendingShellSnapshot;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the counts into the app's defaults for App Intents
   useEffect(() => {
@@ -429,7 +428,7 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
     },
   });
   const filtered =
-    scope !== "human" || options.selectedEnvironmentId !== null || projectScope != null;
+    scope !== "all" || options.selectedEnvironmentId !== null || projectScope != null;
   const menu = {
     title: tk(lang, "筛选看板", "Filter board"),
     icon: filtered
@@ -440,9 +439,9 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
         id: "scope",
         title: tk(lang, "来源", "Started by"),
         items: [
+          scopeItem("all", tk(lang, "全部", "Everyone")),
           scopeItem("human", tk(lang, "我", "Me")),
           scopeItem("agent", tk(lang, "智能体", "Agents")),
-          scopeItem("all", tk(lang, "全部", "Everyone")),
         ],
       },
       ...buildHomeListFilterMenuItems(

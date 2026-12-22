@@ -47,7 +47,8 @@ with no codes to scan.
 
 1. On each computer, turn on **T3 Connect** in T3 Code under **Settings > Sharing & access**, or run
    `t3 connect`. The desktop app also reaches computers in other ways, such as SSH; those appear here
-   only once T3 Connect is on.
+   only once T3 Connect is on. A computer listed as "Activity publishing only" under **T3 Account** is on
+   the account but can't be opened from the app until its T3 Connect tunnel is on, or you pair with it.
 2. In the app, open **Settings > T3 Account**, enter the email address of the same account and type in the
    code it sends you. This also works if you normally sign in with Google, GitHub, Apple or Microsoft. The
    app leaves those buttons out because T3's sign-in service only accepts them from apps it has registered.
@@ -93,8 +94,12 @@ the cover display, and opening it puts the thread back beside the board.
 - **Todo** holds tasks you have written but not sent. They are T3 Code drafts saved on this device, so
   they don't sync with the web board's Todo column.
 
-Two things differ from the web board. A failed run leaves **Needs review** once you have opened it,
-and a run you stopped yourself goes straight to **Viewed**.
+The board shows threads from every connected computer, including those your agents started. To narrow it,
+choose who started them, a computer or a project under **Filter board**.
+
+Three things differ from the web board. That one hides threads agents started until you ask for them.
+Here, a failed run leaves **Needs review** once you have opened it, and a run you stopped yourself goes
+straight to **Viewed**.
 
 ## Siri and Shortcuts
 
