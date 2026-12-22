@@ -3,7 +3,7 @@
 #   ./scripts/build-ios.sh simulator   build for the iOS Simulator (default)
 #   ./scripts/build-ios.sh device      build and sign for an iPhone or iPad; KANBAN_DEVICE=<name> also installs it
 #   ./scripts/build-ios.sh prepare     stop once the Xcode project is generated
-# See docs/ios.md.
+# KANBAN_T3_CONNECT=0 builds it without T3 Connect sign-in. See docs/ios.md.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,6 +46,8 @@ rm -rf "$SRC_DIR"
 git clone --quiet --depth 1 --branch "$T3_TAG" https://github.com/pingdotgg/t3code.git "$SRC_DIR"
 git -C "$SRC_DIR" apply "$PATCH_FILE"
 cp -R "$ROOT_DIR/overlay-mobile/." "$SRC_DIR/"
+# T3 Code publishes these identifiers so that source builds can use T3 Connect. They are not secrets.
+if [ "${KANBAN_T3_CONNECT:-1}" != 0 ]; then cp "$SRC_DIR/.env.example" "$SRC_DIR/.env"; fi
 
 echo "==> Installing dependencies"
 cd "$SRC_DIR"

@@ -501,7 +501,7 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
               "The board shows the threads in T3 Code on your computers.",
             )}
             actionLabel={tk(lang, "添加环境", "Add environment")}
-            onAction={() => navigation.navigate("ConnectionsNew", { mode: "direct" })}
+            onAction={() => navigation.navigate("ConnectionsNew")}
           />
         </View>
       ) : (

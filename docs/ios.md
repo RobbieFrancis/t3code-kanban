@@ -34,13 +34,32 @@ export KANBAN_APPLE_TEAM_ID=ABCDE12345        # Xcode > Settings > Accounts
 Set `KANBAN_DEVICE` to the device's name to install it in the same step. An app signed with a free
 Apple ID stops opening after 7 days; build it again to renew it.
 
+Set `KANBAN_T3_CONNECT=0` to build without T3 Connect sign-in.
+
 `./scripts/build-ios.sh prepare` stops once the Xcode project exists, if you would rather press Run.
 
 ## Connect it
 
+### All your computers, with T3 Connect
+
+Sign in once and every computer on your T3 Connect account is added by itself. It works away from home,
+with no codes to scan.
+
+1. On each computer, turn on **T3 Connect** in T3 Code under **Settings > Sharing & access**, or run
+   `t3 connect`. The desktop app also reaches computers in other ways, such as SSH; those appear here
+   only once T3 Connect is on.
+2. In the app, open **Settings > T3 Account**, enter the email address of the same account and type in the
+   code it sends you. Use the email even if you normally sign in with Google, GitHub, Apple or Microsoft:
+   those buttons only work in the official app, because T3 Tools has not registered this one.
+
+This uses T3 Tools' own service and the public settings they provide for source builds. A free account
+holds three computers.
+
+### One computer, by pairing
+
 On your computer, open **Sharing & access** in T3 Code or run `t3 pair`. In the app, choose **Add
 environment** and scan the code. The computer has to be reachable from the phone: the same network,
-or a VPN such as Tailscale.
+or a VPN such as Tailscale. Repeat for each computer.
 
 The first time, iOS asks whether Kanban may find devices on your local network. Choose **Allow**; the
 app then finishes pairing by itself. If you chose otherwise, turn on **Local Network** for Kanban in the
@@ -87,8 +106,8 @@ and a run you stopped yourself goes straight to **Viewed**.
 
 ## What this build leaves out
 
-It is made to be signed with any Apple ID, so it has no push notifications, widgets, Live Activities,
-share extension or T3 Connect sign-in. It never installs T3 Code's over-the-air updates, which would
+It is made to be signed with any Apple ID, so it has no push notifications, widgets, Live Activities
+or share extension. It sends no crash reports to T3 Tools. It never installs T3 Code's over-the-air updates, which would
 replace the board.
 
 ## How it is put together

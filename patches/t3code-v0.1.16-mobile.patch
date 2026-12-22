@@ -305,6 +305,19 @@ index 08ce436d..61e76750 100644
    plusminus: IconPlusMinus,
    "git.pull-request.closed": IconGitPullRequestClosed,
    "git.pull-request.draft": IconGitPullRequestDraft,
+diff --git a/apps/mobile/src/features/agent-awareness/remoteRegistration.ts b/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
+index 4e7240c4..f4ca1596 100644
+--- a/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
++++ b/apps/mobile/src/features/agent-awareness/remoteRegistration.ts
+@@ -182,7 +182,7 @@ function readRelayConfig(): { readonly url: string } | null {
+ }
+ 
+ function canRegisterRemoteLiveActivities(): boolean {
+-  return Platform.OS === "ios";
++  return Platform.OS === "ios" && supportsAgentAwarenessPush();
+ }
+ 
+ function canRegisterPushNotifications(): boolean {
 diff --git a/apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx b/apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx
 index 9048b269..b78aceff 100644
 --- a/apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx
@@ -411,6 +424,46 @@ index 9048b269..b78aceff 100644
            </View>
  
            {account === "signed-in" ? <T3ConnectSection /> : null}
+diff --git a/apps/mobile/src/features/connection/WelcomeRouteScreen.tsx b/apps/mobile/src/features/connection/WelcomeRouteScreen.tsx
+index d7b0529c..2a462bca 100644
+--- a/apps/mobile/src/features/connection/WelcomeRouteScreen.tsx
++++ b/apps/mobile/src/features/connection/WelcomeRouteScreen.tsx
+@@ -9,9 +9,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ import { SymbolView } from "../../components/ui/AppSymbol";
+ import { AppText as Text } from "../../components/ui/AppText";
+ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+-import { WelcomeIntro } from "../../components/ui/WelcomeIntro";
+ import { resetRootStack } from "../../lib/root-stack-reset";
+ import { environmentCatalog } from "../../connection/catalog";
++import { KanbanWelcomeIntro } from "../kanban/KanbanWelcomeIntro";
+ 
+ export function WelcomeRouteScreen() {
+   const gt = useGT();
+@@ -63,13 +63,13 @@ export function WelcomeRouteScreen() {
+           paddingRight: insets.right,
+         }}
+       >
+-        <WelcomeIntro>
++        <KanbanWelcomeIntro>
+           <Text
+             accessibilityRole="header"
+             className="text-center font-t3-bold text-white"
+             style={{ fontSize: 32, lineHeight: 39, letterSpacing: -1.25 }}
+           >
+-            {gt`Welcome to ${{ product: "T3 Code" }}`}
++            {gt`Welcome to ${{ product: "Kanban" }}`}
+           </Text>
+           <Text
+             className="mt-3 max-w-[246px] text-center"
+@@ -102,7 +102,7 @@ export function WelcomeRouteScreen() {
+               {pair}
+             </Text>
+           </Pressable>
+-        </WelcomeIntro>
++        </KanbanWelcomeIntro>
+       </ScreenScrollView>
+     </View>
+   );
 diff --git a/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx b/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx
 index e873e0e6..8698e7e0 100644
 --- a/apps/mobile/src/features/layout/createWorkspaceStackNavigator.ios.tsx
@@ -736,6 +789,23 @@ index e6d071a7..2d4add76 100644
    const current = state.tabs[tab];
    let next: WorkspaceTabState;
    switch (action.type) {
+diff --git a/apps/mobile/src/features/observability/observe.ts b/apps/mobile/src/features/observability/observe.ts
+index fbbb5e22..1cea4645 100644
+--- a/apps/mobile/src/features/observability/observe.ts
++++ b/apps/mobile/src/features/observability/observe.ts
+@@ -2,10 +2,10 @@ import Constants from "expo-constants";
+ import { Observe } from "expo-observe";
+ 
+ // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
+-const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
+ const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
+ 
+-export const crashReportingAvailable = typeof relayUrl === "string" && relayUrl.trim() !== "";
++// This unofficial build uses the relay to connect, but its crashes are not T3 Tools' to receive.
++export const crashReportingAvailable: boolean = false;
+ 
+ interface PromiseRejectionTracker {
+   readonly enablePromiseRejectionTracker?: (options: {
 diff --git a/apps/mobile/src/features/settings/SettingsAboutRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsAboutRouteScreen.tsx
 index 6cb99a79..cc3e3c01 100644
 --- a/apps/mobile/src/features/settings/SettingsAboutRouteScreen.tsx
@@ -761,6 +831,92 @@ index 6cb99a79..cc3e3c01 100644
        {updateCheckAvailable ? (
          <Pressable
            accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
+diff --git a/apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx
+index 276f51fc..2b6a98b8 100644
+--- a/apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx
++++ b/apps/mobile/src/features/settings/SettingsAuthRouteScreen.tsx
+@@ -7,9 +7,12 @@ import {
+ import { useNavigation } from "@react-navigation/native";
+ import { useEffect, useState } from "react";
+ import { View } from "react-native";
++import { useSafeAreaInsets } from "react-native-safe-area-context";
+ 
++import { AppText as Text } from "../../components/ui/AppText";
+ import { hasCloudPublicConfig } from "../cloud/publicConfig";
+ import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
++import { tk, useKanbanLang } from "../kanban/kanban-i18n";
+ 
+ const USER_PROFILE_CUSTOM_PAGES = [
+   {
+@@ -28,6 +31,8 @@ export function SettingsAuthRouteScreen() {
+ function ConfiguredSettingsAuthRouteScreen() {
+   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
+   const navigation = useNavigation();
++  const insets = useSafeAreaInsets();
++  const lang = useKanbanLang();
+   const handleHostBack = () => navigation.goBack();
+   // Once signed in, stay on the profile view so signing out pops back instead of
+   // flashing the sign-in form.
+@@ -53,7 +58,23 @@ function ConfiguredSettingsAuthRouteScreen() {
+             onHostBack={handleHostBack}
+           />
+         ) : (
+-          <AuthView isDismissible={false} onHostBack={handleHostBack} />
++          <>
++            <View collapsable={false} className="flex-1">
++              <AuthView isDismissible={false} onHostBack={handleHostBack} />
++            </View>
++            {/* Clerk refuses redirects to any app T3 Tools has not registered, and its form cannot
++                hide those buttons. */}
++            <Text
++              className="px-6 pt-3 text-center text-sm leading-normal text-foreground-muted"
++              style={{ paddingBottom: Math.max(insets.bottom, 18) }}
++            >
++              {tk(
++                lang,
++                "请用邮箱获取验证码登录。上面的按钮只在 T3 Code 官方 App 中可用。",
++                "Use your email to get a code. The buttons above only work in the official T3 Code app.",
++              )}
++            </Text>
++          </>
+         )
+       ) : null}
+     </View>
+diff --git a/apps/mobile/src/features/settings/SettingsRouteScreen.tsx b/apps/mobile/src/features/settings/SettingsRouteScreen.tsx
+index 6850a408..5de52c1a 100644
+--- a/apps/mobile/src/features/settings/SettingsRouteScreen.tsx
++++ b/apps/mobile/src/features/settings/SettingsRouteScreen.tsx
+@@ -22,6 +22,7 @@ import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics
+ import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
+ import { useSafeAreaInsets } from "react-native-safe-area-context";
+ 
++import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
+ import { hasCloudPublicConfig } from "../cloud/publicConfig";
+ import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
+ import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+@@ -134,12 +135,16 @@ function ConfiguredSettingsRouteScreen() {
+           onPress: () => navigation.navigate("SettingsAuth"),
+         },
+         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
+-        {
+-          id: "SettingsNotifications",
+-          icon: "bell.badge",
+-          label: gt`Notifications`,
+-          target: "SettingsNotifications",
+-        },
++        ...(supportsAgentAwarenessPush()
++          ? [
++              {
++                id: "SettingsNotifications",
++                icon: "bell.badge",
++                label: gt`Notifications`,
++                target: "SettingsNotifications",
++              } as const,
++            ]
++          : []),
+       ]}
+     />
+   );
 diff --git a/apps/mobile/src/features/threads/thread-work-log.tsx b/apps/mobile/src/features/threads/thread-work-log.tsx
 index 8c1f7279..99d1d3c9 100644
 --- a/apps/mobile/src/features/threads/thread-work-log.tsx

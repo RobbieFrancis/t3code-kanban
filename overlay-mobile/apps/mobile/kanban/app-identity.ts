@@ -40,6 +40,12 @@ export function withKanbanIdentity(config: ExpoConfig): ExpoConfig {
     icon: ICON_PNG,
     // T3 Code's update channel would replace this bundle with theirs, and the board with it.
     updates: { enabled: false },
+    extra: {
+      ...config.extra,
+      // The native crash reporter reads this before any JavaScript runs. T3 Connect's settings would
+      // point it at T3 Tools; `.invalid` never resolves.
+      eas: { ...config.extra?.eas, observe: { endpointUrl: "https://observe.invalid" } },
+    },
     ios: {
       ...ios,
       icon: ICON,
