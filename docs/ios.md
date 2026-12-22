@@ -1,0 +1,108 @@
+# Kanban for iPhone, iPad and iPhone Duo
+
+The board as a native app. It is T3 Code's open source mobile app with a Board tab added and set as
+the home screen, so pairing, live threads, approvals, questions, diffs and voice input all work as
+they do there. It is an unofficial build with its own name, icon and bundle identifier, and installs
+next to the official T3 Code app.
+
+There is no App Store download. You build it on a Mac and install it on your own device.
+
+## Build it
+
+You need:
+
+- a Mac with Xcode 27.1 or later (the first with the iPhone Duo's hinge APIs), opened once so it can
+  finish installing
+- Node 22.23 or later, and CocoaPods (`brew install node cocoapods`)
+- about 25 GB of free disk space for the first build. To build on another disk, set
+  `T3CODE_BUILD_DIR=/Volumes/YourDisk/kanban-build`
+
+For the simulator:
+
+```bash
+./scripts/build-ios.sh simulator
+```
+
+For your own iPhone or iPad, turn on Developer Mode on it (Settings > Privacy & Security), then:
+
+```bash
+export KANBAN_BUNDLE_ID=com.yourname.kanban   # any identifier you own
+export KANBAN_APPLE_TEAM_ID=ABCDE12345        # Xcode > Settings > Accounts
+./scripts/build-ios.sh device
+```
+
+Set `KANBAN_DEVICE` to the device's name to install it in the same step. An app signed with a free
+Apple ID stops opening after 7 days; build it again to renew it.
+
+`./scripts/build-ios.sh prepare` stops once the Xcode project exists, if you would rather press Run.
+
+## Connect it
+
+On your computer, open **Sharing & access** in T3 Code or run `t3 pair`. In the app, choose **Add
+environment** and scan the code. The computer has to be reachable from the phone: the same network,
+or a VPN such as Tailscale.
+
+## The board on each screen
+
+| Screen | Board | With a thread open |
+| --- | --- | --- |
+| iPhone, or a closed Duo | One column, with a switcher | The thread covers the board |
+| Duo open, sideways | Four columns | Review list beside the thread |
+| Duo open, upright | Two by two | Review list beside the thread |
+| Duo half-folded like a book | Two columns on each side of the fold | List on the left page, thread on the right |
+| Duo half-folded like a laptop | Running and Needs review stand up; Todo and Viewed lie flat | Board above, thread below. Typing gives the thread the whole screen, with the composer above the fold |
+| iPad | Four columns | Review list beside the thread |
+
+<p>
+  <img src="../assets/ios-duo-book.png" width="66%" alt="Half-folded like a book: the review queue on the left page, a live thread with its composer on the right" />
+  <img src="../assets/ios-duo-cover.png" width="32%" alt="Closed: the Needs review column on the cover display" />
+</p>
+
+Nothing is placed across the fold. Closing the Duo with a thread open carries on with that thread on
+the cover display, and opening it puts the thread back beside the board.
+
+## Triage
+
+- Tap a card to open its thread. Opening a finished thread marks it viewed.
+- The check on a card marks it viewed without opening it.
+- **Next to review** marks the open thread viewed and opens the next one.
+- Touch and hold a card to archive, pin or rename it, or mark it unread.
+- **Todo** holds tasks you have written but not sent. They are T3 Code drafts saved on this device, so
+  they don't sync with the web board's Todo column.
+
+Two things differ from the web board. A failed run leaves **Needs review** once you have opened it,
+and a run you stopped yourself goes straight to **Viewed**.
+
+## Siri and Shortcuts
+
+| Action | What it does |
+| --- | --- |
+| Open Board | Opens the board at the column you choose |
+| New Task | Opens a new task, ready to write |
+| Count Threads to Review | Returns the number waiting for you when the board was last open. Needs the device unlocked |
+
+## What this build leaves out
+
+It is made to be signed with any Apple ID, so it has no push notifications, widgets, Live Activities,
+share extension or T3 Connect sign-in. It never installs T3 Code's over-the-air updates, which would
+replace the board.
+
+## How it is put together
+
+| Path | What |
+| --- | --- |
+| [`overlay-mobile/`](../overlay-mobile) | New files, copied over T3 Code's source |
+| [`patches/t3code-v0.1.16-mobile.patch`](../patches/t3code-v0.1.16-mobile.patch) | Small edits to T3 Code's files: the tab, the header and the branding |
+| `…/src/features/kanban/kanban-layout.ts` | Where columns and the thread go, for every size and fold |
+| `…/src/features/kanban/kanban-model.ts` | Which column a thread belongs in |
+| `…/kanban/KanbanAppIntents.swift` | The Siri and Shortcuts actions |
+| `…/kanban/app-identity.ts` | The app's own name, icon and identifiers |
+
+To run the tests, build once, then:
+
+```bash
+cd build-tmp/ios/kanban-ios-source/apps/mobile
+npx vp test run --project unit src/features/kanban
+```
+
+T3 Code's test suite needs the Node version named in its `package.json`.
