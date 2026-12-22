@@ -226,7 +226,9 @@ export function KanbanBoardScreen(props: { readonly headerTrailing?: ReactNode }
       : deriveBoardPlacement({
           width: root.width - root.safeArea.left - root.safeArea.right,
           height: root.height,
-          top: root.safeArea.top,
+          // The same start as the board itself: a short window can fit one and not the other, and a
+          // thread opened beside a board with no room for it would not show at all.
+          top: Math.max(top, root.safeArea.top),
           folds: root.reservedRegions
             .filter((region) => region.kind === "division")
             .map((region) => ({ ...region, x: region.x - root.safeArea.left })),
