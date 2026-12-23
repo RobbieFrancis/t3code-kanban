@@ -16,8 +16,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/T3_Code-v0.1.16-111827?style=flat-square" alt="T3 Code v0.1.16" />
-  <img src="https://img.shields.io/badge/Release-v0.1.16--kanban.3-2563EB?style=flat-square" alt="Release v0.1.16-kanban.3" />
+  <img src="https://img.shields.io/badge/T3_Code-v0.1.17-111827?style=flat-square" alt="T3 Code v0.1.17" />
+  <img src="https://img.shields.io/badge/Release-v0.1.17--kanban.1-2563EB?style=flat-square" alt="Release v0.1.17-kanban.1" />
   <img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/零侵入-不改本体-10B981?style=flat-square" alt="零侵入不改本体" />
 </p>
@@ -62,13 +62,13 @@
 
 ## 30 秒快速上手
 
-适配 **T3 Code v0.1.16** *（可在 T3 Code「关于」中查看版本号）*。无需安装 Node、Git 或任何开发环境。
+适配 **T3 Code v0.1.17** *（可在 T3 Code「关于」中查看版本号）*。无需安装 Node、Git 或任何开发环境。
 
 | 系统 | 一行下载命令 |
 | --- | --- |
 | **macOS / Linux** | `curl -fsSL https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.sh \| bash` |
 | **Windows (PowerShell)** | `irm https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.ps1 \| iex` |
-| **手动下载** | 打开 [Releases](https://github.com/fingerless-527/t3code-kanban/releases/latest) 下载 `t3code-kanban-dist-v0.1.16.zip` 解压 |
+| **手动下载** | 打开 [Releases](https://github.com/fingerless-527/t3code-kanban/releases/latest) 下载 `t3code-kanban-dist-v0.1.17.zip` 解压 |
 
 下载解压后，在 T3 Code 里启用：
 
@@ -132,7 +132,7 @@
 ```bash
 git clone https://github.com/fingerless-527/t3code-kanban.git
 cd t3code-kanban
-./scripts/build-from-source.sh v0.1.16
+./scripts/build-from-source.sh v0.1.17
 ```
 
 脚本会浅克隆对应版本的 `pingdotgg/t3code`，应用 [`patches/`](./patches) 里的轻量侧边栏补丁和 [`overlay/`](./overlay) 看板源码，生成干净的 `dist/` 目录。

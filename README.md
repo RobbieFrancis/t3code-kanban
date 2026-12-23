@@ -16,8 +16,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/T3_Code-v0.1.16-111827?style=flat-square" alt="T3 Code v0.1.16" />
-  <img src="https://img.shields.io/badge/Release-v0.1.16--kanban.3-2563EB?style=flat-square" alt="Release v0.1.16-kanban.3" />
+  <img src="https://img.shields.io/badge/T3_Code-v0.1.17-111827?style=flat-square" alt="T3 Code v0.1.17" />
+  <img src="https://img.shields.io/badge/Release-v0.1.17--kanban.1-2563EB?style=flat-square" alt="Release v0.1.17-kanban.1" />
   <img src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" alt="MIT License" />
   <img src="https://img.shields.io/badge/Binary_Patch-None-10B981?style=flat-square" alt="No Binary Patch" />
 </p>
@@ -62,13 +62,13 @@ Need zero distractions? Click **Focus** in the top bar to switch to a spacious 2
 
 ## Install in 30 seconds
 
-Matches **T3 Code v0.1.16** *(check yours in T3 Code → About)*. No Node, Git, or build tools needed.
+Matches **T3 Code v0.1.17** *(check yours in T3 Code → About)*. No Node, Git, or build tools needed.
 
 | Platform | Command |
 | --- | --- |
 | **macOS / Linux** | `curl -fsSL https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.sh \| bash` |
 | **Windows (PowerShell)** | `irm https://raw.githubusercontent.com/fingerless-527/t3code-kanban/main/scripts/install-release.ps1 \| iex` |
-| **Manual zip** | Download `t3code-kanban-dist-v0.1.16.zip` from [Releases](https://github.com/fingerless-527/t3code-kanban/releases/latest) and unzip |
+| **Manual zip** | Download `t3code-kanban-dist-v0.1.17.zip` from [Releases](https://github.com/fingerless-527/t3code-kanban/releases/latest) and unzip |
 
 Then load it inside T3 Code:
 
@@ -132,7 +132,7 @@ Requires `git`, `node`, `pnpm`, and `vp` (Vite+ CLI, matching upstream `pingdotg
 ```bash
 git clone https://github.com/fingerless-527/t3code-kanban.git
 cd t3code-kanban
-./scripts/build-from-source.sh v0.1.16
+./scripts/build-from-source.sh v0.1.17
 ```
 
 This shallow-clones `pingdotgg/t3code` at the matching version tag, applies the minimal upstream patch in [`patches/`](./patches) plus [`overlay/`](./overlay), and outputs a clean `dist/` folder.
