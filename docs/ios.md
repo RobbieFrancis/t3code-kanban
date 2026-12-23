@@ -7,6 +7,8 @@ next to the official T3 Code app.
 
 There is no App Store download. You build it on a Mac and install it on your own device.
 
+It is built from T3 Code v0.1.16, which can be older than the version the web board supports.
+
 ## Build it
 
 You need:

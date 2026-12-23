@@ -8,7 +8,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-simulator}"
-T3_TAG="${2:-$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")}"
+# Not read from VERSION: that follows the web board, and the mobile patch moves to a new T3 Code release separately.
+T3_TAG="${2:-v0.1.16}"
 WORK_DIR="${T3CODE_BUILD_DIR:-$ROOT_DIR/build-tmp/ios}"
 # Deleted on every run, so not a name a checkout of yours could have.
 SRC_DIR="$WORK_DIR/kanban-ios-source"
